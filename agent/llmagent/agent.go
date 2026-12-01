@@ -91,7 +91,8 @@ func New(cfg *Config) (agent.Agent, error) {
 		cfg.ModelExtraConfig = newModelExtraConfig
 	}
 
-	if cfg.Model == nil {
+	builtInModel := cfg.Model == nil
+	if builtInModel {
 		if cfg.ModelName == "" {
 			cfg.ModelName = utils.GetEnvWithDefault(common.MODEL_AGENT_NAME, configs.GetGlobalConfig().Model.Agent.Name, common.DEFAULT_MODEL_AGENT_NAME)
 		}
@@ -157,13 +158,14 @@ func New(cfg *Config) (agent.Agent, error) {
 		appendToolIfMissing(cfg, loadmemorytool.New())
 	}
 
-	provider := cfg.ModelProvider
-	if provider == "" {
-		if m, ok := cfg.Model.(interface{ Provider() string }); ok {
-			provider = m.Provider()
+	if observability.ModelTracingConfigured() {
+		metadata := observability.ModelTelemetryConfig{Provider: cfg.ModelProvider, ServerAddress: cfg.ModelAPIBase}
+		if builtInModel {
+			metadata.RequestModel = cfg.Model.Name()
 		}
+		cfg.Model = observability.WrapModel(cfg.Model, metadata)
+		cfg.BeforeAgentCallbacks = append([]agent.BeforeAgentCallback{observability.AgentTelemetryCallback(cfg.ModelProvider)}, cfg.BeforeAgentCallbacks...)
 	}
-	cfg.BeforeAgentCallbacks = append([]agent.BeforeAgentCallback{observability.AgentTelemetryCallback(provider)}, cfg.BeforeAgentCallbacks...)
 	a, err := llmagent.New(cfg.Config)
 	if err != nil {
 		return nil, err

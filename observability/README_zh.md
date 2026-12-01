@@ -114,15 +114,21 @@ SDK Content 回退使用 Python snake_case，仅转换 SDK 字段，不改写工
 provider 从当前 Agent 配置传入，各子 Agent 分别记录，只有入口 Agent 更新
 Invocation provider；无来源时使用 unknown，不使用全局默认猜测真实 provider。
 
-OpenAI 和 Ark 适配器在 ADK 结束模型 span 前写入请求/响应模型、请求类型
-（`chat`）、是否流式、已配置的采样参数及响应 usage。LLM span 的
-`gen_ai.system` 使用当前 Agent provider，无来源时回退适配器类型（`openai` 或 `ark`）。
-自定义模型可通过 `TraceModelCall` 提供自身 provider 和响应元数据。
-按 Python/Java 口径，`gen_ai.request.model` 和 `gen_ai.response.model` 均使用
-最终请求模型。非空 `LLMRequest.Model` 会覆盖适配器的默认模型，同时用于
-真实请求和 span 属性；直接调用适配器时若未指定，则使用配置模型。
-两者都为空时，埋点使用 `<unknown_model_name>`。服务端返回的模型名仍保留在
-SDK 响应的 `CustomMetadata["response_model"]` 中。
+模型观测位于 `observability.WrapModel`，Ark/OpenAI 适配器不依赖观测包。
+VeADK Agent 仅在配置 trace exporter 时安装包装器和身份回调；无 trace exporter、
+`OTEL_TRACES_EXPORTER=none` 或 `OTEL_SDK_DISABLED=true` 时保留原模型。
+包装器在当前 Span 不记录时直接透传，不序列化正文，也不创建新的模型 Span。
+
+应在构造 Agent 前配置 exporter。若通过插件选项或外部 TracerProvider 在之后
+启用观测，请显式用 `observability.WrapModel` 包装 `Config.Model`，通过
+`ModelTelemetryConfig` 传入 Provider、ServerAddress；ADK 的 LLM 接口不暴露这些信息。
+RequestModel 用于指定忽略 LLMRequest.Model 的适配器实际发送的固定模型；支持请求
+覆盖的自定义模型可留空。无法获取的元数据使用 unknown，不猜测私有配置。
+
+包装器在 ADK 结束已有模型 Span 前写入请求/响应模型、请求类型（chat）、
+流式标志、采样参数和用量。身份回调记录各 Agent provider，仅入口 Agent 更新
+Invocation 身份。两种模型字段均描述实际请求模型；内置 Ark/OpenAI 保留原有的
+固定配置模型行为，观测不改写实际请求或模型响应元数据。
 用量与 Python 对齐：Input 使用 `PromptTokenCount`，Output 使用
 `CandidatesTokenCount`，Total 使用 `TotalTokenCount`，缓存命中使用
 `CachedContentTokenCount`。导出器转换 ADK 的缓存字段名，并从 ADK Output
@@ -132,10 +138,12 @@ Output 都已知的情况下计算。未知 usage 不补零，明确返回的零
 OTLP 示例的 provider 为 `fixture`，用量为模拟值（Input 20、Output 8、Total 28、
 缓存命中 5），不会请求外部模型。
 
-适配器补充完整模型 API base 的 `server.address`，以及最终请求中的
+包装器根据传入配置补充完整模型 API base 的 `server.address`，以及最终请求中的
 `gen_ai.request.functions.N.name/description/parameters`，支持 Schema 和
 ParametersJsonSchema。实际 finish reason 保留，缺失 finish/stop reason 使用
-Python 占位值；SDK Total=0 不再自动推导，Invocation 的已知零用量也会保留。
+Python 占位值；包装器保留 LLM 返回的 Total=0，Invocation 的已知零用量也会保留。
+内置适配器保留原行为：原始 Total=0 且 Input/Output 非零时先推导为两者之和，
+观测层无法恢复该原始零值。
 max_tokens=0 因 Go 适配器不实际发送而省略，temperature/top_p 的显式 0 保留。
 原始请求/响应在 ADK 结束模型 span 前生成消息投影，保留图片 display_name、
 响应 part 索引及每次流式响应的 choice，请求事件每次模型调用只记录一次。

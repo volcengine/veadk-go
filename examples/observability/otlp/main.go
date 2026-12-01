@@ -14,7 +14,6 @@ import (
 	veagent "github.com/volcengine/veadk-go/v2/agent/llmagent"
 	"github.com/volcengine/veadk-go/v2/apps"
 	"github.com/volcengine/veadk-go/v2/apps/simple_app"
-	"github.com/volcengine/veadk-go/v2/observability"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
@@ -35,7 +34,7 @@ func (m fixtureModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 			},
 		}, nil)
 	}
-	return observability.TraceModelCall(ctx, req, m.Name(), "fixture", stream, responses)
+	return responses
 }
 func main() {
 	port := flag.Int("port", 8000, "local HTTP port")

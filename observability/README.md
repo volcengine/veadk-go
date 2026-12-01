@@ -119,32 +119,43 @@ unchanged. SDK binary data uses Python's `<not serializable>` placeholder.
 Agent outputs are scoped by invocation,
 branch and agent so parallel sub-agents do not share their final content.
 
-The OpenAI and Ark adapters record model metadata before ADK ends the model
-span: request/response model, request type (`chat`), streaming, configured
-sampling parameters and response usage. `gen_ai.system` follows the current
-Agent's provider, falling back to the built-in adapter (`openai` or `ark`).
-Agent construction callbacks record each Agent's identity; only the entry Agent
-updates the invocation provider. Missing metadata uses an unknown placeholder,
-rather than a global provider guess. Custom
-models can use `TraceModelCall` to supply their provider and response metadata.
-Following Python/Java, both `gen_ai.request.model` and `gen_ai.response.model`
-use the final request model. A nonempty `LLMRequest.Model` overrides the adapter's
-configured default in both the outgoing request and span attributes. Direct
-callers that omit it use the configured model; if neither name is available,
-the metadata uses `<unknown_model_name>`. The server-returned model remains in
-the SDK response's `CustomMetadata["response_model"]`.
+Model telemetry lives in `observability.WrapModel`, outside the Ark/OpenAI
+adapters. VeADK Agent construction installs this wrapper and the identity
+callback only when trace exporters are configured. With no trace exporter,
+`OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`, the Agent keeps its
+original LLM. A wrapper also directly forwards calls when the current span is
+not recording, without serializing content or creating another span.
+
+Configure exporters before constructing Agents. If exporters are initialized
+later through plugin options or an external tracer provider, explicitly wrap
+`Config.Model` with `observability.WrapModel`. Supply `ModelTelemetryConfig`
+with `Provider` and `ServerAddress`; these cannot be inferred from ADK's LLM
+interface. `RequestModel` specifies the actual fixed model for adapters which
+ignore `LLMRequest.Model`; leave it empty for models which honor request overrides.
+Unknown metadata is recorded as unknown instead of guessing private configuration.
+
+The wrapper records request/response model, request type (`chat`), streaming,
+sampling parameters and usage before ADK ends its existing model span. Identity
+callbacks record each Agent's provider; only the entry Agent updates invocation
+identity. Both model fields describe the actual request model. The built-in
+Ark/OpenAI adapters keep their original fixed configured model behavior; telemetry
+never rewrites the request to change model behavior. Original adapter response
+metadata is passed through unchanged.
 Usage follows Python: input is `PromptTokenCount`, output is
 `CandidatesTokenCount`, total is `TotalTokenCount`, and cache reads are
 `CachedContentTokenCount`. The exporter maps ADK's cache-read key and removes
 separately reported reasoning tokens from its output count. Without an explicit
 total, it derives one only when both native input and output counts are known.
 Absent usage remains absent; explicit zero values are preserved, including on
-the Invocation span. SDK zero totals are not treated as missing. Cache reads
+the Invocation span. The wrapper preserves zero totals supplied by the LLM. The built-in adapters
+retain their existing fallback: a raw service total of zero with nonzero input
+or output is converted to input plus output before the wrapper receives it;
+telemetry cannot recover that original zero. Cache reads
 do not imply cache creation usage. These fields do not require message capture.
 The OTLP example uses provider `fixture` and synthetic counts (20 input, 8
 output, 28 total, 5 cached); it makes no external model request.
 
-The adapters also record `server.address` as the complete model API base and
+The wrapper also records the supplied complete model API base as `server.address` and
 `gen_ai.request.functions.N.name/description/parameters` from the final request
 declarations. Schema and JSON Schema are supported. Actual finish reasons are
 preserved; missing finish/stop reasons use the Python placeholders.

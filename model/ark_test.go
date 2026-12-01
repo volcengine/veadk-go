@@ -561,12 +561,12 @@ func TestArkModel_BuildUsageMetadata(t *testing.T) {
 		assert.Nil(t, meta)
 	})
 
-	t.Run("preserve_sdk_zero_total", func(t *testing.T) {
+	t.Run("computed_total", func(t *testing.T) {
 		usage := &arkmodel.Usage{
 			PromptTokens:     10,
 			CompletionTokens: 5,
 		}
 		meta := buildArkUsageMetadata(usage)
-		assert.Equal(t, int32(0), meta.TotalTokenCount)
+		assert.Equal(t, int32(15), meta.TotalTokenCount)
 	})
 }

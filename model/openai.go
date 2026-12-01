@@ -30,7 +30,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/volcengine/veadk-go/v2/common"
-	"github.com/volcengine/veadk-go/v2/observability"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 )
@@ -89,10 +88,7 @@ func (m *openAIModel) Name() string {
 	return m.name
 }
 
-func (m *openAIModel) Provider() string { return "openai" }
-
 func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
-	observability.SetModelServerAddress(ctx, m.config.BaseURL)
 	maybeAppendUserContent(req)
 
 	openaiReq, err := m.convertOpenAIRequest(req)
@@ -108,10 +104,10 @@ func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 	}
 
 	if stream {
-		return observability.TraceModelCall(ctx, req, openaiReq.Model, "openai", stream, m.generateStream(ctx, openaiReq))
+		return m.generateStream(ctx, openaiReq)
 	}
 
-	return observability.TraceModelCall(ctx, req, openaiReq.Model, "openai", stream, m.generate(ctx, openaiReq))
+	return m.generate(ctx, openaiReq)
 }
 
 type openAIRequest struct {
@@ -237,7 +233,7 @@ type promptTokensDetails struct {
 
 func (m *openAIModel) convertOpenAIRequest(req *model.LLMRequest) (*openAIRequest, error) {
 	openaiReq := &openAIRequest{
-		Model:    requestModelName(req, m.name),
+		Model:    m.name,
 		Messages: make([]message, 0),
 	}
 
@@ -474,7 +470,6 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 		var finalUsage usage
 		var usageFound bool
 		var finishedReason string
-		responseModel := openaiReq.Model
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -490,9 +485,6 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 			var chunk response
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				continue
-			}
-			if chunk.Model != "" {
-				responseModel = chunk.Model
 			}
 
 			if chunk.Usage != nil {
@@ -588,7 +580,6 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 				finishedReason = "stop"
 			}
 			finalResp := m.buildFinalResponse(textBuffer.String(), reasoningBuffer.String(), toolCalls, u, finishedReason)
-			finalResp.CustomMetadata["response_model"] = responseModel
 			yield(finalResp, nil)
 		}
 	}
@@ -832,6 +823,9 @@ func buildUsageMetadata(usage *usage) *genai.GenerateContentResponseUsageMetadat
 		completionTokens = usage.OutputTokens
 	}
 	totalTokens := usage.TotalTokens
+	if totalTokens == 0 && (promptTokens > 0 || completionTokens > 0) {
+		totalTokens = promptTokens + completionTokens
+	}
 
 	metadata := &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:     int32(promptTokens),

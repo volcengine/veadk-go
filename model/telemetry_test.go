@@ -1,4 +1,4 @@
-package model
+package model_test
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	vemodel "github.com/volcengine/veadk-go/v2/model"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -20,10 +22,7 @@ func TestAdapterModelTelemetry(t *testing.T) {
 	for _, provider := range []string{"openai", "ark"} {
 		for _, stream := range []bool{false, true} {
 			for _, requestName := range []string{"", "requested", "rewritten"} {
-				expectedModel := requestName
-				if expectedModel == "" {
-					expectedModel = "requested"
-				}
+				expectedModel := "requested"
 				t.Run(fmt.Sprintf("%s/stream=%t/request=%s", provider, stream, requestName), func(t *testing.T) {
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						var req struct {
@@ -46,11 +45,12 @@ func TestAdapterModelTelemetry(t *testing.T) {
 					var llm adkmodel.LLM
 					var err error
 					if provider == "ark" {
-						llm, err = NewArkModel(context.Background(), "requested", &ArkClientConfig{APIKey: "synthetic", BaseURL: server.URL})
+						llm, err = vemodel.NewArkModel(context.Background(), "requested", &vemodel.ArkClientConfig{APIKey: "synthetic", BaseURL: server.URL})
 					} else {
-						llm, err = NewOpenAIModel(context.Background(), "requested", &ClientConfig{APIKey: "synthetic", BaseURL: server.URL})
+						llm, err = vemodel.NewOpenAIModel(context.Background(), "requested", &vemodel.ClientConfig{APIKey: "synthetic", BaseURL: server.URL})
 					}
 					require.NoError(t, err)
+					llm = observability.WrapModel(llm, observability.ModelTelemetryConfig{Provider: provider, ServerAddress: server.URL, RequestModel: llm.Name()})
 					recorder := tracetest.NewSpanRecorder()
 					tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 					defer tp.Shutdown(t.Context())

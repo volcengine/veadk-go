@@ -38,15 +38,6 @@ func mapFinishReason(reason string) genai.FinishReason {
 	}
 }
 
-// requestModelName honors the final request model, including callback rewrites.
-// Direct model callers may omit it and use the adapter's configured model.
-func requestModelName(req *model.LLMRequest, fallback string) string {
-	if req != nil && req.Model != "" {
-		return req.Model
-	}
-	return fallback
-}
-
 // maybeAppendUserContent ensures the request ends with a user message,
 // which is required by some models.
 func maybeAppendUserContent(req *model.LLMRequest) {

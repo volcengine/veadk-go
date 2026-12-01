@@ -27,7 +27,6 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime"
 	arkmodel "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"github.com/volcengine/volcengine-go-sdk/volcengine"
@@ -107,8 +106,6 @@ func (m *arkModel) Name() string {
 	return m.name
 }
 
-func (m *arkModel) Provider() string { return "ark" }
-
 func (m *arkModel) clientForRequest(ctx context.Context) (*arkruntime.Client, string, error) {
 	if m.apiKeyProvider == nil {
 		return m.client, "", nil
@@ -153,8 +150,6 @@ func isArkAuthError(err error) bool {
 }
 
 func (m *arkModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
-	address := arkruntime.NewClientConfig("", "", "", arkClientOptions(m.config)...).BaseURL
-	observability.SetModelServerAddress(ctx, address)
 	maybeAppendUserContent(req)
 
 	arkReq, err := m.convertArkRequest(req)
@@ -165,15 +160,15 @@ func (m *arkModel) GenerateContent(ctx context.Context, req *model.LLMRequest, s
 	}
 
 	if stream {
-		return observability.TraceModelCall(ctx, req, arkReq.Model, "ark", stream, m.generateStream(ctx, arkReq))
+		return m.generateStream(ctx, arkReq)
 	}
-	return observability.TraceModelCall(ctx, req, arkReq.Model, "ark", stream, m.generate(ctx, arkReq))
+	return m.generate(ctx, arkReq)
 }
 
 // convertArkRequest converts a genai LLMRequest to an ARK SDK CreateChatCompletionRequest.
 func (m *arkModel) convertArkRequest(req *model.LLMRequest) (*arkmodel.CreateChatCompletionRequest, error) {
 	arkReq := &arkmodel.CreateChatCompletionRequest{
-		Model:    requestModelName(req, m.name),
+		Model:    m.name,
 		Messages: make([]*arkmodel.ChatCompletionMessage, 0),
 		StreamOptions: &arkmodel.StreamOptions{
 			IncludeUsage: true,
@@ -452,7 +447,6 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 		var accToolCalls []*arkmodel.ToolCall
 		var finalUsage *arkmodel.Usage
 		var finishReason arkmodel.FinishReason
-		responseModel := arkReq.Model
 
 		for {
 			chunk, err := stream.Recv()
@@ -462,9 +456,6 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 			if err != nil {
 				yield(nil, fmt.Errorf("ark: stream recv failed: %w", err))
 				return
-			}
-			if chunk.Model != "" {
-				responseModel = chunk.Model
 			}
 
 			if chunk.Usage != nil {
@@ -544,7 +535,6 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 				finishReason = arkmodel.FinishReasonStop
 			}
 			finalResp := m.buildArkFinalResponse(textBuffer.String(), reasoningBuffer.String(), accToolCalls, finalUsage, finishReason)
-			finalResp.CustomMetadata["response_model"] = responseModel
 			yield(finalResp, nil)
 		}
 	}
@@ -651,6 +641,9 @@ func buildArkUsageMetadata(usage *arkmodel.Usage) *genai.GenerateContentResponse
 	promptTokens := usage.PromptTokens
 	completionTokens := usage.CompletionTokens
 	totalTokens := usage.TotalTokens
+	if totalTokens == 0 && (promptTokens > 0 || completionTokens > 0) {
+		totalTokens = promptTokens + completionTokens
+	}
 
 	metadata := &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:     int32(promptTokens),
