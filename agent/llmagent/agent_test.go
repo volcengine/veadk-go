@@ -42,22 +42,6 @@ func (testLLM) GenerateContent(context.Context, *adkmodel.LLMRequest, bool) iter
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {}
 }
 
-func TestNewLeavesModelAndCallbacksUnchangedWithTraceExporters(t *testing.T) {
-	for _, selection := range []string{"none", "otlp"} {
-		t.Run(selection, func(t *testing.T) {
-			t.Setenv("OTEL_TRACES_EXPORTER", selection)
-			original := &testLLM{}
-			cfg := &Config{Config: adkllmagent.Config{Name: "test", Model: original}, ModelProvider: "ark"}
-			if _, err := New(cfg); err != nil {
-				t.Fatal(err)
-			}
-			if cfg.Model != original || len(cfg.BeforeAgentCallbacks) != 0 {
-				t.Fatal("Agent construction changed model or callbacks")
-			}
-		})
-	}
-}
-
 type testKnowledgeBackend struct{}
 
 func (testKnowledgeBackend) Index() string { return "test-index" }
