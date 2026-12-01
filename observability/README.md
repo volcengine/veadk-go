@@ -120,18 +120,24 @@ Agent outputs are scoped by invocation,
 branch and agent so parallel sub-agents do not share their final content.
 
 Model telemetry lives in `observability.WrapModel`, outside the Ark/OpenAI
-adapters. VeADK Agent construction installs this wrapper and the identity
-callback only when trace exporters are configured. With no trace exporter,
-`OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`, the Agent keeps its
-original LLM. A wrapper also directly forwards calls when the current span is
-not recording, without serializing content or creating another span.
+adapters and VeADK Agent construction. Enabling exporters or registering
+`NewPlugin` does not replace an Agent's LLM or add identity callbacks.
+Applications explicitly create their base model and opt into telemetry through
+existing `Config.Model` and `Config.BeforeAgentCallbacks` before creating the Agent.
+The observability OTLP example demonstrates this setup.
 
-Configure exporters before constructing Agents. If exporters are initialized
-later through plugin options or an external tracer provider, explicitly wrap
-`Config.Model` with `observability.WrapModel`. Supply `ModelTelemetryConfig`
-with `Provider` and `ServerAddress`; these cannot be inferred from ADK's LLM
-interface. `RequestModel` specifies the actual fixed model for adapters which
-ignore `LLMRequest.Model`; leave it empty for models which honor request overrides.
+`ModelTracingConfigured()` checks trace exporter selection without initializing
+exporters. Applications can use it to skip wrapping when no trace exporter is
+configured, `OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`. For external
+tracer providers or plugin-specific exporter options, explicitly opt in instead.
+A wrapper directly forwards calls when the current span is not recording,
+without serializing content or creating another span.
+
+Supply `ModelTelemetryConfig` with `Provider` and `ServerAddress`; these cannot
+be inferred from ADK's LLM interface. `RequestModel` specifies the actual fixed
+model for adapters which ignore `LLMRequest.Model`; leave it empty for models
+which honor request overrides. Set the same provider on the explicit
+`AgentTelemetryCallback` to record Agent and entry Invocation identity.
 Unknown metadata is recorded as unknown instead of guessing private configuration.
 
 The wrapper records request/response model, request type (`chat`), streaming,

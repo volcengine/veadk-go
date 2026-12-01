@@ -25,7 +25,6 @@ import (
 	"github.com/volcengine/veadk-go/v2/configs"
 	"github.com/volcengine/veadk-go/v2/knowledgebase"
 	"github.com/volcengine/veadk-go/v2/model"
-	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/veadk-go/v2/prompts"
 	"github.com/volcengine/veadk-go/v2/skills"
 	"github.com/volcengine/veadk-go/v2/tool/builtin_tools"
@@ -91,8 +90,7 @@ func New(cfg *Config) (agent.Agent, error) {
 		cfg.ModelExtraConfig = newModelExtraConfig
 	}
 
-	builtInModel := cfg.Model == nil
-	if builtInModel {
+	if cfg.Model == nil {
 		if cfg.ModelName == "" {
 			cfg.ModelName = utils.GetEnvWithDefault(common.MODEL_AGENT_NAME, configs.GetGlobalConfig().Model.Agent.Name, common.DEFAULT_MODEL_AGENT_NAME)
 		}
@@ -158,14 +156,6 @@ func New(cfg *Config) (agent.Agent, error) {
 		appendToolIfMissing(cfg, loadmemorytool.New())
 	}
 
-	if observability.ModelTracingConfigured() {
-		metadata := observability.ModelTelemetryConfig{Provider: cfg.ModelProvider, ServerAddress: cfg.ModelAPIBase}
-		if builtInModel {
-			metadata.RequestModel = cfg.Model.Name()
-		}
-		cfg.Model = observability.WrapModel(cfg.Model, metadata)
-		cfg.BeforeAgentCallbacks = append([]agent.BeforeAgentCallback{observability.AgentTelemetryCallback(cfg.ModelProvider)}, cfg.BeforeAgentCallbacks...)
-	}
 	a, err := llmagent.New(cfg.Config)
 	if err != nil {
 		return nil, err

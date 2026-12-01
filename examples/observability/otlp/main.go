@@ -14,6 +14,7 @@ import (
 	veagent "github.com/volcengine/veadk-go/v2/agent/llmagent"
 	"github.com/volcengine/veadk-go/v2/apps"
 	"github.com/volcengine/veadk-go/v2/apps/simple_app"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
@@ -39,7 +40,12 @@ func (m fixtureModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 func main() {
 	port := flag.Int("port", 8000, "local HTTP port")
 	flag.Parse()
-	a, err := veagent.New(&veagent.Config{Config: llmagent.Config{Name: "otlp_agent", Model: fixtureModel{}}, ModelProvider: "fixture"})
+	agentConfig := &veagent.Config{Config: llmagent.Config{Name: "otlp_agent", Model: fixtureModel{}}, ModelProvider: "fixture"}
+	if observability.ModelTracingConfigured() {
+		agentConfig.Model = observability.WrapModel(agentConfig.Model, observability.ModelTelemetryConfig{Provider: "fixture"})
+		agentConfig.BeforeAgentCallbacks = append([]agent.BeforeAgentCallback{observability.AgentTelemetryCallback("fixture")}, agentConfig.BeforeAgentCallbacks...)
+	}
+	a, err := veagent.New(agentConfig)
 	if err == nil {
 		cfg := apps.DefaultApiConfig().SetHost("127.0.0.1").SetPort(*port)
 		err = apps.Run(context.Background(), &apps.RunConfig{AgentLoader: agent.NewSingleLoader(a)}, simple_app.NewAgentkitSimpleApp(cfg))

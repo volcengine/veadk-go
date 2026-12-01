@@ -17,7 +17,6 @@ import (
 	"github.com/volcengine/veadk-go/v2/knowledgebase"
 	_interface "github.com/volcengine/veadk-go/v2/knowledgebase/interface"
 	"github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
-	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/veadk-go/v2/tool/builtin_tools"
 	adkllmagent "google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/memory"
@@ -43,27 +42,17 @@ func (testLLM) GenerateContent(context.Context, *adkmodel.LLMRequest, bool) iter
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {}
 }
 
-func TestNewInstallsModelTelemetryOnlyWithTraceExporters(t *testing.T) {
+func TestNewLeavesModelAndCallbacksUnchangedWithTraceExporters(t *testing.T) {
 	for _, selection := range []string{"none", "otlp"} {
 		t.Run(selection, func(t *testing.T) {
 			t.Setenv("OTEL_TRACES_EXPORTER", selection)
-			t.Setenv("OTEL_SDK_DISABLED", "false")
 			original := &testLLM{}
 			cfg := &Config{Config: adkllmagent.Config{Name: "test", Model: original}, ModelProvider: "ark"}
 			if _, err := New(cfg); err != nil {
 				t.Fatal(err)
 			}
-			if selection == "none" {
-				if cfg.Model != original || len(cfg.BeforeAgentCallbacks) != 0 {
-					t.Fatal("disabled observability changed the model or installed callbacks")
-				}
-			} else {
-				if cfg.Model == original || len(cfg.BeforeAgentCallbacks) != 1 {
-					t.Fatal("configured trace exporter did not install telemetry")
-				}
-				if cfg.Model != observability.WrapModel(cfg.Model, observability.ModelTelemetryConfig{}) {
-					t.Fatal("model wrapper was not idempotent")
-				}
+			if cfg.Model != original || len(cfg.BeforeAgentCallbacks) != 0 {
+				t.Fatal("Agent construction changed model or callbacks")
 			}
 		})
 	}

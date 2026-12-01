@@ -59,8 +59,9 @@ func (m *tracedModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 }
 
 // ModelTracingConfigured checks the same trace exporter selection as Init,
-// without initializing exporters. Agent construction calls this after loading
-// configuration; explicit WrapModel supports externally managed tracer providers.
+// without initializing exporters. Applications can use this to opt into model
+// telemetry before constructing Agents. Explicit WrapModel also supports
+// externally managed tracer providers.
 func ModelTracingConfigured() bool {
 	cfg := configs.GetGlobalConfig().Observability.Clone()
 	if cfg == nil {

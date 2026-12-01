@@ -114,16 +114,20 @@ SDK Content 回退使用 Python snake_case，仅转换 SDK 字段，不改写工
 provider 从当前 Agent 配置传入，各子 Agent 分别记录，只有入口 Agent 更新
 Invocation provider；无来源时使用 unknown，不使用全局默认猜测真实 provider。
 
-模型观测位于 `observability.WrapModel`，Ark/OpenAI 适配器不依赖观测包。
-VeADK Agent 仅在配置 trace exporter 时安装包装器和身份回调；无 trace exporter、
-`OTEL_TRACES_EXPORTER=none` 或 `OTEL_SDK_DISABLED=true` 时保留原模型。
+模型观测位于 `observability.WrapModel`，Ark/OpenAI 适配器及 VeADK Agent 构造
+均不依赖观测包。配置 exporter 或注册 NewPlugin 不会自动替换模型或安装身份回调。
+启用观测的调用方先创建原模型，在构造 Agent 前显式包装 Config.Model，并通过
+现有 BeforeAgentCallbacks 接入 AgentTelemetryCallback；OTLP 示例展示了完整接入。
+
+ModelTracingConfigured() 仅检查 trace exporter 配置，不初始化 exporter。调用方可用它
+在无 exporter、OTEL_TRACES_EXPORTER=none、OTEL_SDK_DISABLED=true 时跳过接入。
+通过插件特有选项或外部 TracerProvider 启用观测时可显式接入，不依赖自动判断。
 包装器在当前 Span 不记录时直接透传，不序列化正文，也不创建新的模型 Span。
 
-应在构造 Agent 前配置 exporter。若通过插件选项或外部 TracerProvider 在之后
-启用观测，请显式用 `observability.WrapModel` 包装 `Config.Model`，通过
-`ModelTelemetryConfig` 传入 Provider、ServerAddress；ADK 的 LLM 接口不暴露这些信息。
+通过 ModelTelemetryConfig 传入 Provider、ServerAddress；ADK LLM 接口不暴露这些信息。
 RequestModel 用于指定忽略 LLMRequest.Model 的适配器实际发送的固定模型；支持请求
-覆盖的自定义模型可留空。无法获取的元数据使用 unknown，不猜测私有配置。
+覆盖的自定义模型可留空。身份回调传入相同 provider，记录 Agent 及入口 Invocation。
+无法获取的元数据使用 unknown，不猜测私有配置。
 
 包装器在 ADK 结束已有模型 Span 前写入请求/响应模型、请求类型（chat）、
 流式标志、采样参数和用量。身份回调记录各 Agent provider，仅入口 Agent 更新
