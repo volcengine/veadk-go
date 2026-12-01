@@ -90,6 +90,13 @@ export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
 不写入 span。未设置时 ADK 不采集 LLM 正文。
 ADK 会省略 JSON 编码超过 60 KiB 的正文属性。
 
+统一正文开关为 `observability.opentelemetry.trace_content`，对应环境变量
+`OBSERVABILITY_OPENTELEMETRY_TRACE_CONTENT`。显式 false 在 ADK 首次调用前
+关闭各层 span 正文及 ADK 消息日志；true 未指定标准 capture mode 时采用
+SPAN_ONLY，已指定时保留其 span/log 目的地语义。Go 默认仍为 opt-in，配置在
+启动时生效，不支持运行时切换 ADK 缓存的模式。Invocation、Agent、LLM、工具
+及工具已有别名均遵守该策略；模型、身份、用量和函数声明元数据继续保留。
+
 为兼容 Python/Java 的消费协议，LLM 消息还会生成索引属性
 `gen_ai.prompt.N.*` / `gen_ai.completion.N.*`，以及按角色拆分的
 system/user/assistant/tool 事件。兼容字段中的输出角色为 `model`，原始 ADK
@@ -102,9 +109,14 @@ Invocation 和 Agent span 的 `gen_ai.input` 使用 SDK Content JSON 对象。
 Agent 输出按 invocation、branch
 和 agent 隔离，避免并行子 Agent 的最终内容相互覆盖。
 
+SDK Content 回退使用 Python snake_case，仅转换 SDK 字段，不改写工具参数和
+结果中的业务 key；二进制 SDK 数据采用 Python 的 `<not serializable>` 占位值。
+provider 从当前 Agent 配置传入，各子 Agent 分别记录，只有入口 Agent 更新
+Invocation provider；无来源时使用 unknown，不使用全局默认猜测真实 provider。
+
 OpenAI 和 Ark 适配器在 ADK 结束模型 span 前写入请求/响应模型、请求类型
 （`chat`）、是否流式、已配置的采样参数及响应 usage。LLM span 的
-`gen_ai.system` 使用适配器类型（`openai` 或 `ark`），覆盖全局默认值。
+`gen_ai.system` 使用当前 Agent provider，无来源时回退适配器类型（`openai` 或 `ark`）。
 自定义模型可通过 `TraceModelCall` 提供自身 provider 和响应元数据。
 按 Python/Java 口径，`gen_ai.request.model` 和 `gen_ai.response.model` 均使用
 最终请求模型。非空 `LLMRequest.Model` 会覆盖适配器的默认模型，同时用于
@@ -119,6 +131,16 @@ Output 都已知的情况下计算。未知 usage 不补零，明确返回的零
 缓存命中不作为缓存创建用量。这些字段不依赖正文采集开关。
 OTLP 示例的 provider 为 `fixture`，用量为模拟值（Input 20、Output 8、Total 28、
 缓存命中 5），不会请求外部模型。
+
+适配器补充完整模型 API base 的 `server.address`，以及最终请求中的
+`gen_ai.request.functions.N.name/description/parameters`，支持 Schema 和
+ParametersJsonSchema。实际 finish reason 保留，缺失 finish/stop reason 使用
+Python 占位值；SDK Total=0 不再自动推导，Invocation 的已知零用量也会保留。
+max_tokens=0 因 Go 适配器不实际发送而省略，temperature/top_p 的显式 0 保留。
+原始请求/响应在 ADK 结束模型 span 前生成消息投影，保留图片 display_name、
+响应 part 索引及每次流式响应的 choice，请求事件每次模型调用只记录一次。
+系统正文与工具结果文本使用可还原 JSON，保留与 Python 对象 repr 的表示差异；
+SDK 未设置标量与零值的表达差异不通过修改公开 SDK 类型解决。
 
 只要配置了至少一个 trace exporter，就会自动启用 trace 导出。
 

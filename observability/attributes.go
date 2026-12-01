@@ -85,7 +85,7 @@ func setWorkflowAttributes(span trace.Span) {
 
 // GetCallType retrieves the Call Type from the context or environment variables.
 func GetCallType(ctx context.Context) string {
-	if value, ok := ctx.Value(ContextKeyCallType).(string); ok && value != "" {
+	if value, ok := ctx.Value(ContextKeyCallType).(string); ok {
 		return value
 	}
 	if value := trace.SpanFromContext(ctx).SpanContext().TraceState().Get("call_type"); value != "" {

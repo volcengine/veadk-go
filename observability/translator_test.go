@@ -52,7 +52,9 @@ func TestTranslatedProtocolPreservesExistingAttributesAndEvents(t *testing.T) {
 		attribute.String(AttrGenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"text","content":"native"}]}]`), attribute.String("gen_ai.completion.0.content", "existing content"),
 	}, Events: []trace.Event{base}}.Snapshot()}
 	require.Equal(t, "existing content", getStringAttrFromList(span.Attributes(), "gen_ai.completion.0.content", ""))
-	require.Equal(t, []trace.Event{base}, span.Events())
+	require.Len(t, span.Events(), 2)
+	require.Equal(t, base, span.Events()[0])
+	require.Equal(t, "native", getStringAttrFromList(span.Events()[1].Attributes, "message.content", ""))
 }
 func TestTranslatedNonLLMDoesNotProjectMessages(t *testing.T) {
 	t.Setenv(captureContentEnv, "SPAN_ONLY")

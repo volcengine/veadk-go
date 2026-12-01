@@ -14,7 +14,7 @@ func serializeAgentInput(content *genai.Content) string {
 	if content == nil {
 		return ""
 	}
-	raw, err := json.Marshal(content)
+	raw, err := marshalPythonSDK(content)
 	if err != nil {
 		return ""
 	}
@@ -95,7 +95,7 @@ func normalizeFileDataForTelemetry(file *genai.FileData) map[string]any {
 		return map[string]any{
 			"type": "image_url",
 			"image_url": map[string]any{
-				"name": name,
+				"name": sourceImageName(name),
 				"url":  url,
 			},
 		}
@@ -152,10 +152,14 @@ func normalizeInlineDataForTelemetry(blob *genai.Blob) map[string]any {
 	}
 
 	if strings.HasPrefix(mimeType, "image/") {
+		url = blob.DisplayName
+		if url == "" {
+			url = "<unknown_image_url>"
+		}
 		return map[string]any{
 			"type": "image_url",
 			"image_url": map[string]any{
-				"name": name,
+				"name": sourceImageName(name),
 				"url":  url,
 			},
 		}

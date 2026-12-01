@@ -89,8 +89,18 @@ export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
 The exporter preserves `gen_ai.input.messages` / `gen_ai.output.messages`.
 `SPAN_AND_EVENT` additionally captures content in ADK log records; `true` or
 `EVENT_ONLY` captures log records only, without span content.
-When unset, ADK LLM message content is omitted. ADK omits any content attribute
-whose JSON encoding exceeds 60 KiB.
+When unset and `trace_content` is unspecified, span message content is omitted
+at every layer. ADK omits native JSON content attributes exceeding 60 KiB.
+
+`observability.opentelemetry.trace_content` (or
+`OBSERVABILITY_OPENTELEMETRY_TRACE_CONTENT`) provides the Python-compatible
+switch. Explicit `false` disables span content at every layer and ADK message
+logging when initialized before the first model call. Explicit `true` defaults
+to `SPAN_ONLY` when no standard capture mode is supplied. A supplied mode keeps
+its span/log destination semantics. The Go default remains opt-in. Configure
+this at startup; changing ADK's cached capture mode at runtime is unsupported.
+The span policy covers Invocation, Agent, LLM and tools, including existing tool
+payload aliases, while model, identity, usage and function declarations remain.
 
 For Python/Java consumer compatibility, LLM messages also populate indexed
 `gen_ai.prompt.N.*` / `gen_ai.completion.N.*` attributes and role-based
@@ -103,13 +113,19 @@ assistant role; the native ADK messages retain `assistant`. Choice events use
 Invocation and Agent spans expose `gen_ai.input` as the SDK Content JSON object.
 Text/reasoning output uses `gen_ai.output` with a `messages` array whose parts
 contain `type` and `content`, following veadk-python. Tool and multimodal output
-falls back to the SDK Content object. Agent outputs are scoped by invocation,
+falls back to the SDK Content object with Python snake_case field names. Only
+SDK fields are renamed; business keys in tool arguments and results remain
+unchanged. SDK binary data uses Python's `<not serializable>` placeholder.
+Agent outputs are scoped by invocation,
 branch and agent so parallel sub-agents do not share their final content.
 
 The OpenAI and Ark adapters record model metadata before ADK ends the model
 span: request/response model, request type (`chat`), streaming, configured
-sampling parameters and response usage. `gen_ai.system` identifies the adapter
-(`openai` or `ark`), overriding the global default on that LLM span. Custom
+sampling parameters and response usage. `gen_ai.system` follows the current
+Agent's provider, falling back to the built-in adapter (`openai` or `ark`).
+Agent construction callbacks record each Agent's identity; only the entry Agent
+updates the invocation provider. Missing metadata uses an unknown placeholder,
+rather than a global provider guess. Custom
 models can use `TraceModelCall` to supply their provider and response metadata.
 Following Python/Java, both `gen_ai.request.model` and `gen_ai.response.model`
 use the final request model. A nonempty `LLMRequest.Model` overrides the adapter's
@@ -122,10 +138,25 @@ Usage follows Python: input is `PromptTokenCount`, output is
 `CachedContentTokenCount`. The exporter maps ADK's cache-read key and removes
 separately reported reasoning tokens from its output count. Without an explicit
 total, it derives one only when both native input and output counts are known.
-Absent usage remains absent; explicit zero values are preserved. Cache reads
+Absent usage remains absent; explicit zero values are preserved, including on
+the Invocation span. SDK zero totals are not treated as missing. Cache reads
 do not imply cache creation usage. These fields do not require message capture.
 The OTLP example uses provider `fixture` and synthetic counts (20 input, 8
 output, 28 total, 5 cached); it makes no external model request.
+
+The adapters also record `server.address` as the complete model API base and
+`gen_ai.request.functions.N.name/description/parameters` from the final request
+declarations. Schema and JSON Schema are supported. Actual finish reasons are
+preserved; missing finish/stop reasons use the Python placeholders.
+`max_tokens=0` remains omitted because the Go adapters do not send that value;
+explicit zero temperature/top-p values are recorded.
+
+Message projections use the original request/response before ADK ends the span,
+preserving image display names, completion part indexes and one choice per
+streamed response, with request events recorded once per call. Original ADK
+messages are retained. System content and tool-result text use recoverable JSON
+instead of Python-specific object repr strings. Go/Python SDK differences in
+unset scalar values remain documented; the public SDK types are unchanged.
 
 Trace exporting is enabled automatically when at least one trace exporter is configured.
 

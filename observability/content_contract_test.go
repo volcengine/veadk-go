@@ -80,10 +80,12 @@ func TestLLMProtocolMultipleMessagesAndExistingEvents(t *testing.T) {
 	for _, ev := range events {
 		if ev.Name == EventGenAIChoice {
 			choiceCount++
-			require.Equal(t, "existing", getStringAttrFromList(ev.Attributes, "message.content", ""))
+			if choiceCount == 1 {
+				require.Equal(t, "existing", getStringAttrFromList(ev.Attributes, "message.content", ""))
+			}
 		}
 	}
-	require.Equal(t, 1, choiceCount)
+	require.Equal(t, 2, choiceCount)
 }
 func TestLLMProtocolMalformedMessagesPreserveNativeAttributes(t *testing.T) {
 	t.Setenv(captureContentEnv, "SPAN_ONLY")

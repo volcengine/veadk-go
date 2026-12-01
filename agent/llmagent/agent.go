@@ -163,7 +163,7 @@ func New(cfg *Config) (agent.Agent, error) {
 			provider = m.Provider()
 		}
 	}
-	cfg.BeforeAgentCallbacks = append(cfg.BeforeAgentCallbacks, observability.AgentTelemetryCallback(provider))
+	cfg.BeforeAgentCallbacks = append([]agent.BeforeAgentCallback{observability.AgentTelemetryCallback(provider)}, cfg.BeforeAgentCallbacks...)
 	a, err := llmagent.New(cfg.Config)
 	if err != nil {
 		return nil, err

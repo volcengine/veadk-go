@@ -7,7 +7,6 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/genai"
-	"strings"
 	"testing"
 )
 
@@ -30,7 +29,7 @@ func TestAgentInputImageEvents(t *testing.T) {
 	events := recorded.Events()
 	require.Equal(t, "hello", getStringAttrFromList(events[0].Attributes, "parts.0.content", ""))
 	require.Equal(t, "https://example.com/cat.jpg", getStringAttrFromList(events[1].Attributes, "parts.1.image_url.url", ""))
-	require.True(t, strings.HasPrefix(getStringAttrFromList(events[2].Attributes, "parts.2.image_url.url", ""), "data:image/png;base64,"))
+	require.Equal(t, "chart.png", getStringAttrFromList(events[2].Attributes, "parts.2.image_url.url", ""))
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal([]byte(getStringAttrFromList(recorded.Attributes(), AttrGenAIInput, "")), &decoded))
 	require.Equal(t, "user", decoded["role"])

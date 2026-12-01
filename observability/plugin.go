@@ -117,7 +117,11 @@ func (p *adkObservabilityPlugin) BeforeRun(ctx agent.InvocationContext) (*genai.
 	GetRegistry().RegisterInvocationSpan(span)
 
 	setCommonAttributesFromInvocation(ctx, span)
-	span.SetAttributes(attribute.String(AttrGenAISystem, FallbackModelProvider))
+	provider := FallbackModelProvider
+	if value, ok := ctx.Value(ContextKeyModelProvider).(string); ok && value != "" {
+		provider = value
+	}
+	span.SetAttributes(attribute.String(AttrGenAISystem, provider))
 	setWorkflowAttributes(span)
 
 	// 2. Link the adk trace ID to our invocation span
@@ -132,7 +136,7 @@ func (p *adkObservabilityPlugin) BeforeRun(ctx agent.InvocationContext) (*genai.
 	p.storeSpanMetadata(ctx.Session().State(), meta)
 
 	_ = ctx.Session().State().Set(stateKeyStreamingOutput, nil)
-	setAgentInputContent(span, ctx.UserContent())
+	setAgentInputContent(span, ctx.UserContent(), agentInputIdentity(ctx.Agent().Name(), ctx.Session().AppName(), ctx.Session().UserID(), ctx.Session().ID())...)
 
 	return nil, nil
 }
@@ -219,7 +223,7 @@ func (p *adkObservabilityPlugin) BeforeAgent(ctx agent.Context) (*genai.Content,
 		"InvocationID", ctx.InvocationID(), "SessionID", ctx.SessionID(), "UserID", ctx.UserID(), "AgentName", ctx.AgentName(), "AppName", ctx.AppName())
 	p.tryBridgeTraceMappingFromCallback(ctx, "BeforeAgent")
 	_ = ctx.State().Set(agentOutputStateKey(ctx), nil)
-	setAgentInputContent(trace.SpanFromContext(ctx), ctx.UserContent())
+	setAgentInputContent(trace.SpanFromContext(ctx), ctx.UserContent(), agentInputIdentity(ctx.AgentName(), ctx.AppName(), ctx.UserID(), ctx.SessionID())...)
 	return nil, nil
 }
 

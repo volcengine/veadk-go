@@ -14,13 +14,17 @@ func AgentTelemetryCallback(provider string) func(agent.Context) (*genai.Content
 		provider = FallbackModelProvider
 	}
 	return func(ctx agent.Context) (*genai.Content, error) {
-		trace.SpanFromContext(ctx).SetAttributes(attribute.String(AttrGenAISystem, provider))
+		resolved := provider
+		if value, ok := ctx.Value(ContextKeyModelProvider).(string); ok && value != "" {
+			resolved = value
+		}
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String(AttrGenAISystem, resolved))
 		name, _ := ctx.State().Get(stateKeyEntryAgent)
 		branch, _ := ctx.State().Get(stateKeyEntryBranch)
 		if name == ctx.AgentName() && branch == ctx.Branch() {
 			if value, _ := ctx.State().Get(stateKeyInvocationSpan); value != nil {
 				if span, ok := value.(trace.Span); ok {
-					span.SetAttributes(attribute.String(AttrGenAISystem, provider))
+					span.SetAttributes(attribute.String(AttrGenAISystem, resolved))
 				}
 			}
 		}

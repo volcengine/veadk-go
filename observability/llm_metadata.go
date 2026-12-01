@@ -2,7 +2,6 @@ package observability
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 
@@ -71,7 +70,7 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 						if params == nil {
 							params = map[string]any{}
 						}
-						encoded, err := json.Marshal(params)
+						encoded, err := marshalPythonSDK(params)
 						if err != nil {
 							encoded = []byte("{}")
 						}
@@ -82,8 +81,10 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 				}
 			}
 		}
+		recordRequestContent(span, req)
 		for resp, err := range responses {
 			if span.IsRecording() && resp != nil && err == nil {
+				recordResponseContent(span, resp)
 				span.SetAttributes(attribute.String(AttrGenAIResponseModel, requestModel))
 				if resp.FinishReason != "" {
 					span.SetAttributes(attribute.String(AttrGenAIResponseFinishReason, string(resp.FinishReason)))

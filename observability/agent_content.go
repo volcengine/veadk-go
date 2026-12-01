@@ -7,7 +7,7 @@ import (
 	"google.golang.org/genai"
 )
 
-func setAgentInputContent(span trace.Span, content *genai.Content) {
+func setAgentInputContent(span trace.Span, content *genai.Content, identity ...attribute.KeyValue) {
 	if !captureSpanContent() || !span.IsRecording() || content == nil {
 		return
 	}
@@ -16,11 +16,14 @@ func setAgentInputContent(span trace.Span, content *genai.Content) {
 		return
 	}
 	span.SetAttributes(attribute.String(AttrGenAIInput, raw))
+	if len(identity) > 0 {
+		span.AddEvent(EventGenAIUserMessage, trace.WithAttributes(identity...))
+	}
 	for i, part := range content.Parts {
 		if part == nil {
 			continue
 		}
-		attrs := []attribute.KeyValue{attribute.String("role", content.Role)}
+		attrs := []attribute.KeyValue{}
 		if part.Text != "" {
 			attrs = append(attrs, attribute.String(fmt.Sprintf("parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("parts.%d.content", i), part.Text))
 		} else if normalized := normalizePartForTelemetry(part); normalized != nil && normalized["type"] == "image_url" {
@@ -48,7 +51,11 @@ func setAgentOutputContent(span trace.Span, content *genai.Content) {
 			continue
 		}
 		span.AddEvent(EventGenAIChoice, trace.WithAttributes(
-			attribute.String("message.role", content.Role), attribute.String(fmt.Sprintf("message.parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("message.parts.%d.text", i), part.Text),
+			attribute.String(fmt.Sprintf("message.parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("message.parts.%d.text", i), part.Text),
 		))
 	}
+}
+
+func agentInputIdentity(name, app, user, session string) []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.String("agent_name", name), attribute.String("app_name", app), attribute.String("user_id", user), attribute.String("session_id", session)}
 }

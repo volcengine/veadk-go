@@ -129,7 +129,7 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 
 	// If it's an LLM span and has request model but no response model, set response model to request model
 	if kind == translatedSpanLLM {
-		newAttrs = appendLLMProtocolAttributes(newAttrs)
+		newAttrs = appendLLMProtocolAttributes(newAttrs, hasAttrFromList(p.ReadOnlySpan.Attributes(), requestContentRecorded), hasAttrFromList(p.ReadOnlySpan.Attributes(), responseContentRecorded))
 		if !hasAttrFromList(newAttrs, AttrGenAIRequestType) {
 			newAttrs = append(newAttrs, attribute.String(AttrGenAIRequestType, OperationNameChat))
 		}
@@ -194,15 +194,33 @@ func (p *translatedSpan) appendToolReconstructedAttributes(kind translatedSpanKi
 	if raw.ToolArgs != "" && raw.ToolName != "" {
 		if inputAttrs := p.reconstructToolInput(raw.ToolName, raw.ToolDesc, raw.ToolArgs); inputAttrs != nil {
 			attrs = append(attrs, inputAttrs...)
+		} else {
+			attrs = append(attrs, unknownToolPayload(true)...)
 		}
 	}
 
 	if raw.ToolResponse != "" && raw.ToolCallID != "" {
 		if outputAttrs := p.reconstructToolOutput(raw.ToolName, raw.ToolCallID, raw.ToolResponse); outputAttrs != nil {
 			attrs = append(attrs, outputAttrs...)
+		} else {
+			attrs = append(attrs, unknownToolPayload(false)...)
 		}
 	}
 
+	return attrs
+}
+
+func unknownToolPayload(input bool) []attribute.KeyValue {
+	keys := []string{AttrGenAIToolOutput, AttrCozeloopOutput, AttrGenAIOutput, AttrOutputValue}
+	value := "<unknown_tool_output>"
+	if input {
+		keys = []string{AttrGenAIToolInput, AttrCozeloopInput, AttrGenAIInput, AttrInputValue}
+		value = "<unknown_tool_input>"
+	}
+	attrs := make([]attribute.KeyValue, 0, len(keys))
+	for _, key := range keys {
+		attrs = append(attrs, attribute.String(key, value))
+	}
 	return attrs
 }
 
@@ -315,7 +333,7 @@ func (p *translatedSpan) Events() []trace.Event {
 		return baseEvents
 	}
 	attrs := p.Attributes()
-	return appendLLMProtocolEvents(attrs, baseEvents, p.ReadOnlySpan.StartTime())
+	return appendLLMProtocolEvents(attrs, baseEvents, p.ReadOnlySpan.StartTime(), hasAttrFromList(p.ReadOnlySpan.Attributes(), requestContentRecorded), hasAttrFromList(p.ReadOnlySpan.Attributes(), responseContentRecorded))
 }
 
 func (p *translatedSpan) isLLMSpan() bool {
