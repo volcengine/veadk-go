@@ -12,16 +12,15 @@ func setAgentInputContent(span trace.Span, content *genai.Content) {
 		return
 	}
 	raw := serializeAgentInput(content)
-	legacy := serializeContentForTelemetry(content)
 	if raw == "" {
 		return
 	}
-	span.SetAttributes(attribute.String(AttrGenAIInput, raw), attribute.String(AttrInputValue, legacy))
+	span.SetAttributes(attribute.String(AttrGenAIInput, raw))
 	for i, part := range content.Parts {
 		if part == nil {
 			continue
 		}
-		attrs := []attribute.KeyValue{attribute.String("role", content.Role), attribute.String(AttrGenAIMessages, legacy)}
+		attrs := []attribute.KeyValue{attribute.String("role", content.Role)}
 		if part.Text != "" {
 			attrs = append(attrs, attribute.String(fmt.Sprintf("parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("parts.%d.content", i), part.Text))
 		} else if normalized := normalizePartForTelemetry(part); normalized != nil && normalized["type"] == "image_url" {
@@ -34,25 +33,22 @@ func setAgentInputContent(span trace.Span, content *genai.Content) {
 		}
 		span.AddEvent(EventGenAIUserMessage, trace.WithAttributes(attrs...))
 	}
-	span.AddEvent(EventGenAIContentPrompt, trace.WithAttributes(attribute.String(AttrInputValue, legacy)))
 }
 func setAgentOutputContent(span trace.Span, content *genai.Content) {
 	if !span.IsRecording() || content == nil {
 		return
 	}
 	raw := serializeAgentOutput(content)
-	legacy := serializeContentForTelemetry(content)
 	if raw == "" {
 		return
 	}
-	span.SetAttributes(attribute.String(AttrGenAIOutput, raw), attribute.String(AttrOutputValue, legacy))
+	span.SetAttributes(attribute.String(AttrGenAIOutput, raw))
 	for i, part := range content.Parts {
 		if part == nil || part.Text == "" {
 			continue
 		}
 		span.AddEvent(EventGenAIChoice, trace.WithAttributes(
-			attribute.String("message.role", content.Role), attribute.String(fmt.Sprintf("message.parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("message.parts.%d.text", i), part.Text), attribute.String(AttrGenAIChoice, legacy),
+			attribute.String("message.role", content.Role), attribute.String(fmt.Sprintf("message.parts.%d.type", i), "text"), attribute.String(fmt.Sprintf("message.parts.%d.text", i), part.Text),
 		))
 	}
-	span.AddEvent(EventGenAIContentCompletion, trace.WithAttributes(attribute.String(AttrOutputValue, legacy)))
 }

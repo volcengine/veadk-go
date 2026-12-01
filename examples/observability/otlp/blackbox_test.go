@@ -163,6 +163,14 @@ func TestOTLPServerBlackbox(t *testing.T) {
 						}
 						for _, ss := range rs.ScopeSpans {
 							for _, s := range ss.Spans {
+								for _, attr := range s.Attributes {
+									require.NotEqual(t, "input.value", attr.Key)
+									require.NotEqual(t, "output.value", attr.Key)
+								}
+								for _, event := range s.Events {
+									require.NotEqual(t, "gen_ai.content.prompt", event.Name)
+									require.NotEqual(t, "gen_ai.content.completion", event.Name)
+								}
 								if mode == "batch" && (s.Name == "invocation" || s.Name == "invoke_agent otlp_agent") {
 									values := make(map[string]string)
 									for _, attr := range s.Attributes {
@@ -183,10 +191,6 @@ func TestOTLPServerBlackbox(t *testing.T) {
 										values[attr.Key] = attr.Value.GetStringValue()
 									}
 									if mode == "batch" {
-										require.Contains(t, values["input.value"], "synthetic request")
-										require.Contains(t, values["output.value"], "otlp-agent-ok")
-										require.JSONEq(t, values["gen_ai.input.messages"], values["input.value"])
-										require.JSONEq(t, values["gen_ai.output.messages"], values["output.value"])
 										require.Equal(t, "user", values["gen_ai.prompt.0.role"])
 										require.Equal(t, "synthetic request", values["gen_ai.prompt.0.content"])
 										require.Equal(t, "model", values["gen_ai.completion.0.role"])
@@ -203,8 +207,8 @@ func TestOTLPServerBlackbox(t *testing.T) {
 										require.Equal(t, "model", events["gen_ai.choice"]["message.role"])
 										require.Equal(t, "otlp-agent-ok", events["gen_ai.choice"]["message.content"])
 									} else {
-										require.Empty(t, values["input.value"])
-										require.Empty(t, values["output.value"])
+										require.Empty(t, values["gen_ai.prompt.0.content"])
+										require.Empty(t, values["gen_ai.completion.0.content"])
 									}
 								}
 							}

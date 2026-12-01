@@ -9,34 +9,6 @@ import (
 	"google.golang.org/genai"
 )
 
-func serializeContentForTelemetry(content *genai.Content) string {
-	if content == nil {
-		return ""
-	}
-
-	parts := make([]map[string]any, 0, len(content.Parts))
-	for _, part := range content.Parts {
-		if part == nil {
-			continue
-		}
-		normalized := normalizePartForTelemetry(part)
-		if normalized != nil {
-			parts = append(parts, normalized)
-		}
-	}
-
-	payload := map[string]any{
-		"role":  content.Role,
-		"parts": parts,
-	}
-
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
 // Agent inputs use the SDK Content object, as in veadk-python and Java.
 func serializeAgentInput(content *genai.Content) string {
 	if content == nil {

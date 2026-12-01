@@ -34,7 +34,8 @@ func TestLLMContentMatchesPythonJavaContract(t *testing.T) {
 	require.Equal(t, "call-1", getStringAttrFromList(byName["gen_ai.tool.message"], "id", ""))
 	require.Equal(t, "model", getStringAttrFromList(byName[EventGenAIChoice], "message.role", ""))
 	require.Equal(t, "answer", getStringAttrFromList(byName[EventGenAIChoice], "message.content", ""))
-	require.Equal(t, input, getStringAttrFromList(attrs, AttrInputValue, ""))
+	require.False(t, hasAttrFromList(attrs, AttrInputValue))
+	require.False(t, hasAttrFromList(attrs, AttrOutputValue))
 }
 func TestAgentOutputMatchesPythonContent(t *testing.T) {
 	content := &genai.Content{Role: "model", Parts: []*genai.Part{{Text: "thinking", Thought: true}, {Text: "answer"}}}
@@ -78,9 +79,10 @@ func TestLLMProtocolMultipleMessagesAndExistingEvents(t *testing.T) {
 	}
 	require.Equal(t, 1, choiceCount)
 }
-func TestLLMProtocolMalformedMessagesPreserveAliases(t *testing.T) {
+func TestLLMProtocolMalformedMessagesPreserveNativeAttributes(t *testing.T) {
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "call_llm", Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, "invalid JSON"), attribute.String(AttrGenAIOutputMessages, "null")}}.Snapshot()}
-	require.Equal(t, "invalid JSON", getStringAttrFromList(span.Attributes(), AttrInputValue, ""))
+	require.Equal(t, "invalid JSON", getStringAttrFromList(span.Attributes(), AttrGenAIInputMessages, ""))
+	require.False(t, hasAttrFromList(span.Attributes(), AttrInputValue))
 	require.Empty(t, getStringAttrFromList(span.Attributes(), "gen_ai.prompt.0.content", ""))
 	require.NotPanics(t, func() { span.Events() })
 }

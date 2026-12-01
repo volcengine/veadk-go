@@ -1,128 +1,57 @@
 package observability
 
 import (
-	"testing"
-	"time"
-
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"testing"
+	"time"
 )
 
-func TestTranslatedLLMContent(t *testing.T) {
-	input := `[{"role":"user","parts":[{"type":"text","content":"hello"}]}]`
-	output := `[{"role":"assistant","parts":[{"type":"text","content":"hi"}],"finish_reason":"stop"}]`
+func TestTranslatedLLMNativeContent(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		attrs                 []attribute.KeyValue
-		wantInput, wantOutput string
+		name, input, output string
+		wantEvents          int
 	}{
-		{
-			name:      "ADK v2.3 messages",
-			attrs:     []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, input), attribute.String(AttrGenAIOutputMessages, output)},
-			wantInput: input, wantOutput: output,
-		},
-		{
-			name:      "explicit canonical values take precedence",
-			attrs:     []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, input), attribute.String(AttrGenAIOutputMessages, output), attribute.String(ADKAttrLLMRequestName, "legacy-input"), attribute.String(ADKAttrLLMResponseName, "legacy-output"), attribute.String(AttrInputValue, "explicit-input"), attribute.String(AttrOutputValue, "explicit-output")},
-			wantInput: "explicit-input", wantOutput: "explicit-output",
-		},
-		{
-			name:      "legacy attributes remain supported",
-			attrs:     []attribute.KeyValue{attribute.String(ADKAttrLLMRequestName, "legacy-input"), attribute.String(ADKAttrLLMResponseName, "legacy-output")},
-			wantInput: "legacy-input", wantOutput: "legacy-output",
-		},
-		{
-			name:      "missing response",
-			attrs:     []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, input)},
-			wantInput: input,
-		},
-		{
-			name: "capture disabled",
-		},
-		{
-			name:  "empty messages",
-			attrs: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, ""), attribute.String(AttrGenAIOutputMessages, "")},
-		},
+		{"input and output", `[{"role":"user","parts":[{"type":"text","content":"hello"}]}]`, `[{"role":"assistant","parts":[{"type":"text","content":"hi"}]}]`, 2},
+		{"missing response", `[{"role":"user","parts":[{"type":"text","content":"hello"}]}]`, "", 1},
+		{"capture disabled", "", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "generate_content test", Attributes: tc.attrs, StartTime: time.Unix(1700000000, 0)}.Snapshot()}
-			attrs := span.Attributes()
-			assert.Equal(t, tc.wantInput, getStringAttrFromList(attrs, AttrInputValue, ""))
-			assert.Equal(t, tc.wantOutput, getStringAttrFromList(attrs, AttrOutputValue, ""))
-			// The native messages remain available to consumers of GenAI semconv.
-			for _, key := range []string{AttrGenAIInputMessages, AttrGenAIOutputMessages} {
-				assert.Equal(t, getStringAttrFromList(tc.attrs, key, ""), getStringAttrFromList(attrs, key, ""))
+			attrs := []attribute.KeyValue{}
+			if tc.input != "" {
+				attrs = append(attrs, attribute.String(AttrGenAIInputMessages, tc.input))
 			}
-			for _, key := range []string{AttrInputValue, AttrOutputValue} {
-				count := 0
-				for _, kv := range attrs {
-					if string(kv.Key) == key {
-						count++
-					}
-				}
-				assert.LessOrEqual(t, count, 1, "duplicate %s", key)
+			if tc.output != "" {
+				attrs = append(attrs, attribute.String(AttrGenAIOutputMessages, tc.output))
 			}
-			wantEvents := 0
-			if tc.wantInput != "" {
-				wantEvents += 2
+			span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "generate_content test", Attributes: attrs, StartTime: time.Unix(1700000000, 0)}.Snapshot()}
+			out := span.Attributes()
+			require.Equal(t, tc.input, getStringAttrFromList(out, AttrGenAIInputMessages, ""))
+			require.Equal(t, tc.output, getStringAttrFromList(out, AttrGenAIOutputMessages, ""))
+			require.False(t, hasAttrFromList(out, AttrInputValue))
+			require.False(t, hasAttrFromList(out, AttrOutputValue))
+			require.Len(t, span.Events(), tc.wantEvents)
+			if tc.input != "" {
+				require.Equal(t, "hello", getStringAttrFromList(out, "gen_ai.prompt.0.content", ""))
 			}
-			if tc.wantOutput != "" {
-				wantEvents += 2
-			}
-			events := span.Events()
-			assert.Len(t, events, wantEvents)
-			for _, event := range events {
-				switch event.Name {
-				case EventGenAIContentPrompt:
-					assert.Equal(t, tc.wantInput, getStringAttrFromList(event.Attributes, AttrInputValue, ""))
-				case EventGenAIContentCompletion:
-					assert.Equal(t, tc.wantOutput, getStringAttrFromList(event.Attributes, AttrOutputValue, ""))
-				}
+			if tc.output != "" {
+				require.Equal(t, "hi", getStringAttrFromList(out, "gen_ai.completion.0.content", ""))
 			}
 		})
 	}
 }
-
-func TestTranslatedNonLLMDoesNotMapMessages(t *testing.T) {
-	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{
-		Name:       "invoke_agent test",
-		Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, "input"), attribute.String(AttrGenAIOutputMessages, "output")},
-	}.Snapshot()}
-	assert.False(t, hasAttrFromList(span.Attributes(), AttrInputValue))
-	assert.False(t, hasAttrFromList(span.Attributes(), AttrOutputValue))
-	assert.Empty(t, span.Events())
+func TestTranslatedProtocolPreservesExistingAttributesAndEvents(t *testing.T) {
+	base := trace.Event{Name: EventGenAIChoice, Attributes: []attribute.KeyValue{attribute.String("message.content", "existing choice")}}
+	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "call_llm", Attributes: []attribute.KeyValue{
+		attribute.String(AttrGenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"text","content":"native"}]}]`), attribute.String("gen_ai.completion.0.content", "existing content"),
+	}, Events: []trace.Event{base}}.Snapshot()}
+	require.Equal(t, "existing content", getStringAttrFromList(span.Attributes(), "gen_ai.completion.0.content", ""))
+	require.Equal(t, []trace.Event{base}, span.Events())
 }
-
-func TestAppendLLMEventsFromAttributes_BuildsPromptAndCompletionEvents(t *testing.T) {
-	attrs := []attribute.KeyValue{
-		attribute.String(ADKAttrLLMRequestName, `{"role":"user","parts":[{"text":"hello"}]}`),
-		attribute.String(ADKAttrLLMResponseName, `{"role":"model","parts":[{"text":"hi"}]}`),
-	}
-
-	out := appendLLMEventsFromAttributes(attrs, nil, time.Unix(1700000000, 0))
-	assert.Len(t, out, 4)
-	assert.Equal(t, EventGenAIUserMessage, out[0].Name)
-	assert.Equal(t, EventGenAIContentPrompt, out[1].Name)
-	assert.Equal(t, EventGenAIChoice, out[2].Name)
-	assert.Equal(t, EventGenAIContentCompletion, out[3].Name)
-}
-
-func TestAppendLLMEventsFromAttributes_DeduplicatesExistingEvents(t *testing.T) {
-	attrs := []attribute.KeyValue{
-		attribute.String(AttrInputValue, `{"parts":[{"text":"hello"}]}`),
-		attribute.String(AttrOutputValue, `{"parts":[{"text":"hi"}]}`),
-	}
-	base := []trace.Event{
-		{Name: EventGenAIUserMessage},
-		{Name: EventGenAIChoice},
-	}
-
-	out := appendLLMEventsFromAttributes(attrs, base, time.Unix(1700000000, 0))
-	assert.Len(t, out, 4)
-	assert.Equal(t, EventGenAIUserMessage, out[0].Name)
-	assert.Equal(t, EventGenAIChoice, out[1].Name)
-	assert.Equal(t, EventGenAIContentPrompt, out[2].Name)
-	assert.Equal(t, EventGenAIContentCompletion, out[3].Name)
+func TestTranslatedNonLLMDoesNotProjectMessages(t *testing.T) {
+	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "invoke_agent test", Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, `[{"role":"user","parts":[{"type":"text","content":"hello"}]}]`)}}.Snapshot()}
+	require.False(t, hasAttrFromList(span.Attributes(), "gen_ai.prompt.0.content"))
+	require.Empty(t, span.Events())
 }
