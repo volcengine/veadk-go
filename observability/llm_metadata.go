@@ -14,6 +14,7 @@ import (
 // here, before yielding the response to ADK. It does not create another span.
 func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provider string, stream bool, responses iter.Seq2[*model.LLMResponse, error]) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
+		callProvider := provider
 		// Python and Java attribute both request and response model to the
 		// final LLM request, rather than a server-resolved response alias.
 		requestModel := modelName
@@ -24,11 +25,16 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 			requestModel = "<unknown_model_name>"
 		}
 		span := trace.SpanFromContext(ctx)
+		if recorded, ok := span.(interface{ Attributes() []attribute.KeyValue }); ok {
+			if inherited := getStringAttribute(recorded.Attributes(), AttrGenAISystem, ""); inherited != "" && inherited != FallbackModelProvider {
+				callProvider = inherited
+			}
+		}
 		if span.IsRecording() {
 			span.SetAttributes(
 				attribute.String(AttrGenAIRequestModel, requestModel),
 				attribute.String(AttrGenAIRequestType, OperationNameChat),
-				attribute.String(AttrGenAISystem, provider),
+				attribute.String(AttrGenAISystem, callProvider),
 				attribute.Bool(AttrGenAIIsStreaming, stream),
 			)
 			if req != nil && req.Config != nil {

@@ -119,7 +119,7 @@ type toolSpanRawData struct {
 }
 
 func (p *translatedSpan) Attributes() []attribute.KeyValue {
-	attrs := p.ReadOnlySpan.Attributes()
+	attrs := filterContentAttributes(p.ReadOnlySpan.Attributes())
 	kind := classifyTranslatedSpanKind(p.ReadOnlySpan.Name())
 	existingKeys, raw := scanToolSpanRawData(attrs)
 
@@ -302,6 +302,15 @@ func (p *translatedSpan) Name() string {
 
 func (p *translatedSpan) Events() []trace.Event {
 	baseEvents := p.ReadOnlySpan.Events()
+	if !captureSpanContent() {
+		out := make([]trace.Event, 0, len(baseEvents))
+		for _, event := range baseEvents {
+			if !isContentEvent(event.Name) {
+				out = append(out, event)
+			}
+		}
+		return out
+	}
 	if !p.isLLMSpan() {
 		return baseEvents
 	}

@@ -89,6 +89,8 @@ func (m *openAIModel) Name() string {
 	return m.name
 }
 
+func (m *openAIModel) Provider() string { return "openai" }
+
 func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	maybeAppendUserContent(req)
 

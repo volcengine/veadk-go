@@ -12,6 +12,8 @@ import (
 )
 
 func TestLLMContentMatchesPythonJavaContract(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	input := `[{"role":"user","parts":[{"type":"text","content":"hello"}]},{"role":"assistant","parts":[{"type":"tool_call","id":"call-1","name":"weather","arguments":{"city":"Beijing"}}]},{"role":"tool","parts":[{"type":"tool_call_response","id":"call-1","name":"weather","response":{"temp":20}}]}]`
 	output := `[{"role":"assistant","parts":[{"type":"text","content":"answer"}]}]`
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "generate_content model", Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, input), attribute.String(AttrGenAIOutputMessages, output)}}.Snapshot()}
@@ -38,6 +40,8 @@ func TestLLMContentMatchesPythonJavaContract(t *testing.T) {
 	require.False(t, hasAttrFromList(attrs, AttrOutputValue))
 }
 func TestAgentOutputMatchesPythonContent(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	content := &genai.Content{Role: "model", Parts: []*genai.Part{{Text: "thinking", Thought: true}, {Text: "answer"}}}
 	raw := serializeAgentOutput(content)
 	require.JSONEq(t, `{"messages":[{"role":"model","parts":[{"type":"reasoning","content":"thinking"},{"type":"text","content":"answer"}]}]}`, raw)
@@ -50,6 +54,8 @@ func TestAgentOutputMatchesPythonContent(t *testing.T) {
 }
 
 func TestLLMProtocolMultipleMessagesAndExistingEvents(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	attrs := []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, `[{"role":"user","parts":[{"type":"text","content":"first"},{"type":"text","content":"second"}]},{"role":"user","parts":[{"type":"text","content":"third"}]}]`), attribute.String("gen_ai.system_instructions", `[{"type":"text","content":"system"}]`), attribute.String(AttrGenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"reasoning","content":"thinking"},{"type":"text","content":"answer"},{"type":"tool_call","id":"call-2","name":"weather","arguments":{}}]}]`)}
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "call_llm", Attributes: attrs}.Snapshot()}
 	userEvents := 0
@@ -80,6 +86,8 @@ func TestLLMProtocolMultipleMessagesAndExistingEvents(t *testing.T) {
 	require.Equal(t, 1, choiceCount)
 }
 func TestLLMProtocolMalformedMessagesPreserveNativeAttributes(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "call_llm", Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, "invalid JSON"), attribute.String(AttrGenAIOutputMessages, "null")}}.Snapshot()}
 	require.Equal(t, "invalid JSON", getStringAttrFromList(span.Attributes(), AttrGenAIInputMessages, ""))
 	require.False(t, hasAttrFromList(span.Attributes(), AttrInputValue))

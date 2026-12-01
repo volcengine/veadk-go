@@ -12,6 +12,8 @@ import (
 )
 
 func TestAgentInputImageEvents(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	defer tp.Shutdown(context.Background())
@@ -34,6 +36,8 @@ func TestAgentInputImageEvents(t *testing.T) {
 	require.Equal(t, "user", decoded["role"])
 }
 func TestSerializeAgentContentNil(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	require.Empty(t, serializeAgentInput(nil))
 	require.Empty(t, serializeAgentOutput(nil))
 }

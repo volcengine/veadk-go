@@ -8,7 +8,7 @@ import (
 )
 
 func setAgentInputContent(span trace.Span, content *genai.Content) {
-	if !span.IsRecording() || content == nil {
+	if !captureSpanContent() || !span.IsRecording() || content == nil {
 		return
 	}
 	raw := serializeAgentInput(content)
@@ -35,7 +35,7 @@ func setAgentInputContent(span trace.Span, content *genai.Content) {
 	}
 }
 func setAgentOutputContent(span trace.Span, content *genai.Content) {
-	if !span.IsRecording() || content == nil {
+	if !captureSpanContent() || !span.IsRecording() || content == nil {
 		return
 	}
 	raw := serializeAgentOutput(content)

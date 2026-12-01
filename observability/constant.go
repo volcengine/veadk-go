@@ -112,7 +112,7 @@ const (
 	EnvCallType      = "VEADK_CALL_TYPE"
 
 	// Default and fallback values
-	DefaultCozeLoopCallType     = "None"  // fixed
+	DefaultCozeLoopCallType     = ""
 	DefaultCozeLoopReportSource = "veadk" // fixed
 	FallbackAgentName           = "<unknown_agent_name>"
 	FallbackAppName             = "<unknown_app_name>"

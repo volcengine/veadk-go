@@ -25,6 +25,7 @@ import (
 	"github.com/volcengine/veadk-go/v2/configs"
 	"github.com/volcengine/veadk-go/v2/knowledgebase"
 	"github.com/volcengine/veadk-go/v2/model"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/veadk-go/v2/prompts"
 	"github.com/volcengine/veadk-go/v2/skills"
 	"github.com/volcengine/veadk-go/v2/tool/builtin_tools"
@@ -156,6 +157,13 @@ func New(cfg *Config) (agent.Agent, error) {
 		appendToolIfMissing(cfg, loadmemorytool.New())
 	}
 
+	provider := cfg.ModelProvider
+	if provider == "" {
+		if m, ok := cfg.Model.(interface{ Provider() string }); ok {
+			provider = m.Provider()
+		}
+	}
+	cfg.BeforeAgentCallbacks = append(cfg.BeforeAgentCallbacks, observability.AgentTelemetryCallback(provider))
 	a, err := llmagent.New(cfg.Config)
 	if err != nil {
 		return nil, err

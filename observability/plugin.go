@@ -110,9 +110,14 @@ func (p *adkObservabilityPlugin) BeforeRun(ctx agent.InvocationContext) (*genai.
 	// (e.g. spans from HTTP middleware will be the parent)
 	_, span := p.tracer.Start(context.Context(ctx), SpanInvocation, trace.WithSpanKind(trace.SpanKindServer))
 	_ = ctx.Session().State().Set(stateKeyInvocationSpan, span)
+	if ctx.Agent() != nil {
+		_ = ctx.Session().State().Set(stateKeyEntryAgent, ctx.Agent().Name())
+	}
+	_ = ctx.Session().State().Set(stateKeyEntryBranch, ctx.Branch())
 	GetRegistry().RegisterInvocationSpan(span)
 
 	setCommonAttributesFromInvocation(ctx, span)
+	span.SetAttributes(attribute.String(AttrGenAISystem, FallbackModelProvider))
 	setWorkflowAttributes(span)
 
 	// 2. Link the adk trace ID to our invocation span
@@ -446,6 +451,8 @@ func getInvocationSpanContextFromState(state session.State) (trace.SpanContext, 
 
 const (
 	stateKeyInvocationSpan = "veadk.observability.invocation_span"
+	stateKeyEntryAgent     = "temp:veadk.observability.entry_agent"
+	stateKeyEntryBranch    = "temp:veadk.observability.entry_branch"
 
 	stateKeyMetadata        = "veadk.observability.metadata"
 	stateKeyStreamingOutput = "veadk.observability.streaming_output"

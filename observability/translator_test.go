@@ -10,6 +10,8 @@ import (
 )
 
 func TestTranslatedLLMNativeContent(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	for _, tc := range []struct {
 		name, input, output string
 		wantEvents          int
@@ -43,6 +45,8 @@ func TestTranslatedLLMNativeContent(t *testing.T) {
 	}
 }
 func TestTranslatedProtocolPreservesExistingAttributesAndEvents(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	base := trace.Event{Name: EventGenAIChoice, Attributes: []attribute.KeyValue{attribute.String("message.content", "existing choice")}}
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "call_llm", Attributes: []attribute.KeyValue{
 		attribute.String(AttrGenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"text","content":"native"}]}]`), attribute.String("gen_ai.completion.0.content", "existing content"),
@@ -51,6 +55,8 @@ func TestTranslatedProtocolPreservesExistingAttributesAndEvents(t *testing.T) {
 	require.Equal(t, []trace.Event{base}, span.Events())
 }
 func TestTranslatedNonLLMDoesNotProjectMessages(t *testing.T) {
+	t.Setenv(captureContentEnv, "SPAN_ONLY")
+	t.Setenv(traceContentEnv, "")
 	span := &translatedSpan{ReadOnlySpan: tracetest.SpanStub{Name: "invoke_agent test", Attributes: []attribute.KeyValue{attribute.String(AttrGenAIInputMessages, `[{"role":"user","parts":[{"type":"text","content":"hello"}]}]`)}}.Snapshot()}
 	require.False(t, hasAttrFromList(span.Attributes(), "gen_ai.prompt.0.content"))
 	require.Empty(t, span.Events())

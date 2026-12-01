@@ -107,6 +107,8 @@ func (m *arkModel) Name() string {
 	return m.name
 }
 
+func (m *arkModel) Provider() string { return "ark" }
+
 func (m *arkModel) clientForRequest(ctx context.Context) (*arkruntime.Client, string, error) {
 	if m.apiKeyProvider == nil {
 		return m.client, "", nil

@@ -11,6 +11,7 @@ import (
 	"iter"
 	"os"
 
+	veagent "github.com/volcengine/veadk-go/v2/agent/llmagent"
 	"github.com/volcengine/veadk-go/v2/apps"
 	"github.com/volcengine/veadk-go/v2/apps/simple_app"
 	"github.com/volcengine/veadk-go/v2/observability"
@@ -39,7 +40,7 @@ func (m fixtureModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 func main() {
 	port := flag.Int("port", 8000, "local HTTP port")
 	flag.Parse()
-	a, err := llmagent.New(llmagent.Config{Name: "otlp_agent", Model: fixtureModel{}})
+	a, err := veagent.New(&veagent.Config{Config: llmagent.Config{Name: "otlp_agent", Model: fixtureModel{}}, ModelProvider: "fixture"})
 	if err == nil {
 		cfg := apps.DefaultApiConfig().SetHost("127.0.0.1").SetPort(*port)
 		err = apps.Run(context.Background(), &apps.RunConfig{AgentLoader: agent.NewSingleLoader(a)}, simple_app.NewAgentkitSimpleApp(cfg))
