@@ -87,8 +87,20 @@ export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
 导出器保留 `gen_ai.input.messages` / `gen_ai.output.messages`，同时将其 JSON
 正文映射到 `input.value` / `output.value` 和 prompt/completion span 事件。
 已有的 `input.value` / `output.value` 优先。`SPAN_AND_EVENT` 还会在 ADK 日志记录中
-采集正文；`true` 或 `EVENT_ONLY` 仅采集日志正文，不写入 span。未设置时不采集正文。
+采集正文；`true` 或 `EVENT_ONLY` 仅采集日志正文，不写入 span。未设置时 ADK 不采集 LLM 正文。
 ADK 会省略 JSON 编码超过 60 KiB 的正文属性。
+
+为兼容 Python/Java 的消费协议，LLM 消息还会生成索引属性
+`gen_ai.prompt.N.*` / `gen_ai.completion.N.*`，以及按角色拆分的
+system/user/assistant/tool 事件。兼容字段中的输出角色为 `model`，原始 ADK
+消息仍保留 `assistant`。Choice 事件使用 `message.role`、`message.content` 或
+`message.parts.*`，工具调用使用 `tool_calls.0.function.arguments`。已有输入输出别名继续保留。
+
+Invocation 和 Agent span 的 `gen_ai.input` 使用 SDK Content JSON 对象。
+纯文本/思考输出的 `gen_ai.output` 按 veadk-python 使用 `messages` 数组，parts
+包含 `type` 与 `content`；工具和多模态输出回退到 SDK Content 对象。
+已有 `input.value` / `output.value` 别名保留原格式。Agent 输出按 invocation、branch
+和 agent 隔离，避免并行子 Agent 的最终内容相互覆盖。
 
 只要配置了至少一个 trace exporter，就会自动启用 trace 导出。
 

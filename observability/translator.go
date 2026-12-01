@@ -133,6 +133,7 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 	// If it's an LLM span and has request model but no response model, set response model to request model
 	if kind == translatedSpanLLM {
 		newAttrs = appendLLMContentAttributes(newAttrs)
+		newAttrs = appendLLMProtocolAttributes(newAttrs)
 		reqModel := getStringAttrFromList(newAttrs, AttrGenAIRequestModel, "")
 		respModel := getStringAttrFromList(newAttrs, AttrGenAIResponseModel, "")
 		if reqModel != "" && respModel == "" {
@@ -312,7 +313,9 @@ func (p *translatedSpan) Events() []trace.Event {
 	if !p.isLLMSpan() {
 		return baseEvents
 	}
-	return appendLLMEventsFromAttributes(p.Attributes(), baseEvents, p.ReadOnlySpan.StartTime())
+	attrs := p.Attributes()
+	baseEvents = appendLLMProtocolEvents(attrs, baseEvents, p.ReadOnlySpan.StartTime())
+	return appendLLMEventsFromAttributes(attrs, baseEvents, p.ReadOnlySpan.StartTime())
 }
 
 func (p *translatedSpan) isLLMSpan() bool {

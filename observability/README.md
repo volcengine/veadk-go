@@ -90,8 +90,22 @@ also exposes their JSON payloads as `input.value` / `output.value` and
 prompt/completion span events. Existing `input.value` / `output.value` values
 take precedence. `SPAN_AND_EVENT` additionally captures content in ADK log
 records; `true` or `EVENT_ONLY` captures log records only, without span content.
-When unset, message content is omitted. ADK omits any content attribute whose
-JSON encoding exceeds 60 KiB.
+When unset, ADK LLM message content is omitted. ADK omits any content attribute
+whose JSON encoding exceeds 60 KiB.
+
+For Python/Java consumer compatibility, LLM messages also populate indexed
+`gen_ai.prompt.N.*` / `gen_ai.completion.N.*` attributes and role-based
+system/user/assistant/tool events. The compatibility fields use `model` for the
+assistant role; the native ADK messages retain `assistant`. Choice events use
+`message.role`, `message.content` or `message.parts.*`, and tool calls use
+`tool_calls.0.function.arguments`. Original input/output aliases remain available.
+
+Invocation and Agent spans expose `gen_ai.input` as the SDK Content JSON object.
+Text/reasoning output uses `gen_ai.output` with a `messages` array whose parts
+contain `type` and `content`, following veadk-python. Tool and multimodal output
+falls back to the SDK Content object. The existing `input.value` / `output.value`
+aliases retain their previous payloads. Agent outputs are scoped by invocation,
+branch and agent so parallel sub-agents do not share their final content.
 
 Trace exporting is enabled automatically when at least one trace exporter is configured.
 

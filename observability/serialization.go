@@ -37,6 +37,42 @@ func serializeContentForTelemetry(content *genai.Content) string {
 	return string(b)
 }
 
+// Agent inputs use the SDK Content object, as in veadk-python and Java.
+func serializeAgentInput(content *genai.Content) string {
+	if content == nil {
+		return ""
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// Python wraps text/reasoning output in messages for APMPlus. Tool and
+// multimodal outputs retain the SDK Content representation.
+func serializeAgentOutput(content *genai.Content) string {
+	if content == nil || len(content.Parts) == 0 {
+		return ""
+	}
+	parts := make([]map[string]string, 0, len(content.Parts))
+	for _, part := range content.Parts {
+		if part == nil || part.Text == "" {
+			return serializeAgentInput(content)
+		}
+		kind := "text"
+		if part.Thought {
+			kind = "reasoning"
+		}
+		parts = append(parts, map[string]string{"type": kind, "content": part.Text})
+	}
+	raw, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": content.Role, "parts": parts}}})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func normalizePartForTelemetry(part *genai.Part) map[string]any {
 	if part.Text != "" {
 		return map[string]any{
