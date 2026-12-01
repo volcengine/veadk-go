@@ -2,6 +2,8 @@ package observability
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"iter"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -36,10 +38,15 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 				attribute.String(AttrGenAIRequestType, OperationNameChat),
 				attribute.String(AttrGenAISystem, callProvider),
 				attribute.Bool(AttrGenAIIsStreaming, stream),
+				attribute.String(AttrGenAIResponseStopReason, "<no_stop_reason_provided>"),
+				attribute.String(AttrGenAIResponseFinishReason, "<no_finish_reason_provided>"),
 			)
+			if recorded, ok := span.(interface{ Attributes() []attribute.KeyValue }); !ok || !hasAttrFromList(recorded.Attributes(), "server.address") {
+				span.SetAttributes(attribute.String("server.address", "unknown"))
+			}
 			if req != nil && req.Config != nil {
 				cfg := req.Config
-				if cfg.MaxOutputTokens != 0 {
+				if cfg.MaxOutputTokens > 0 {
 					span.SetAttributes(attribute.Int(AttrGenAIRequestMaxTokens, int(cfg.MaxOutputTokens)))
 				}
 				if cfg.Temperature != nil {
@@ -47,6 +54,31 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 				}
 				if cfg.TopP != nil {
 					span.SetAttributes(attribute.Float64(AttrGenAIRequestTopP, float64(*cfg.TopP)))
+				}
+				index := 0
+				for _, group := range cfg.Tools {
+					if group == nil {
+						continue
+					}
+					for _, fn := range group.FunctionDeclarations {
+						if fn == nil {
+							continue
+						}
+						var params any = fn.ParametersJsonSchema
+						if fn.Parameters != nil {
+							params = fn.Parameters
+						}
+						if params == nil {
+							params = map[string]any{}
+						}
+						encoded, err := json.Marshal(params)
+						if err != nil {
+							encoded = []byte("{}")
+						}
+						prefix := fmt.Sprintf("%s.%d", AttrGenAIRequestFunctions, index)
+						span.SetAttributes(attribute.String(prefix+".name", fn.Name), attribute.String(prefix+".description", fn.Description), attribute.String(prefix+".parameters", string(encoded)))
+						index++
+					}
 				}
 			}
 		}
@@ -70,4 +102,12 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 			}
 		}
 	}
+}
+
+// SetModelServerAddress records the actual model API base, not the collector.
+func SetModelServerAddress(ctx context.Context, address string) {
+	if address == "" {
+		address = "unknown"
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("server.address", address))
 }

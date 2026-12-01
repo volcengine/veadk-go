@@ -92,6 +92,7 @@ func (m *openAIModel) Name() string {
 func (m *openAIModel) Provider() string { return "openai" }
 
 func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	observability.SetModelServerAddress(ctx, m.config.BaseURL)
 	maybeAppendUserContent(req)
 
 	openaiReq, err := m.convertOpenAIRequest(req)
@@ -831,9 +832,6 @@ func buildUsageMetadata(usage *usage) *genai.GenerateContentResponseUsageMetadat
 		completionTokens = usage.OutputTokens
 	}
 	totalTokens := usage.TotalTokens
-	if totalTokens == 0 && (promptTokens > 0 || completionTokens > 0) {
-		totalTokens = promptTokens + completionTokens
-	}
 
 	metadata := &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:     int32(promptTokens),

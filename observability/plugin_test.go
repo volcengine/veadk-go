@@ -15,11 +15,11 @@ func TestMergeUsageTotals(t *testing.T) {
 		assert.Equal(t, int64(340), total)
 	})
 
-	t.Run("derive total when missing", func(t *testing.T) {
+	t.Run("preserve SDK zero total", func(t *testing.T) {
 		prompt, candidate, total := mergeUsageTotals(100, 200, 300, 10, 20, 0)
 		assert.Equal(t, int64(110), prompt)
 		assert.Equal(t, int64(220), candidate)
-		assert.Equal(t, int64(330), total)
+		assert.Equal(t, int64(300), total)
 	})
 
 	t.Run("all zeros", func(t *testing.T) {

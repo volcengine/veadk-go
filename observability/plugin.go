@@ -160,13 +160,9 @@ func (p *adkObservabilityPlugin) AfterRun(ctx agent.InvocationContext) {
 		// Capture accumulated token usage for the root invocation span
 		meta := p.getSpanMetadata(ctx.Session().State())
 
-		if meta.PromptTokens > 0 {
+		if meta.HasUsage {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageInputTokens, meta.PromptTokens))
-		}
-		if meta.CandidateTokens > 0 {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageOutputTokens, meta.CandidateTokens))
-		}
-		if meta.TotalTokens > 0 {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageTotalTokens, meta.TotalTokens))
 		}
 
@@ -357,6 +353,7 @@ func (p *adkObservabilityPlugin) recordFinalResponseMetrics(ctx agent.Context, m
 // This remains in plugin callbacks because invocation-level accumulation requires cross-callback state.
 func (p *adkObservabilityPlugin) accumulateLLMUsageAndRecordMetrics(ctx agent.Context, resp *model.LLMResponse, modelName string) {
 	meta := p.getSpanMetadata(ctx.State())
+	meta.HasUsage = true
 
 	currentPrompt := int64(resp.UsageMetadata.PromptTokenCount)
 	currentCandidate := int64(resp.UsageMetadata.CandidatesTokenCount)
@@ -387,9 +384,6 @@ func (p *adkObservabilityPlugin) accumulateLLMUsageAndRecordMetrics(ctx agent.Co
 }
 
 func mergeUsageTotals(prevPrompt, prevCandidate, prevTotal, currentPrompt, currentCandidate, currentTotal int64) (int64, int64, int64) {
-	if currentTotal == 0 && (currentPrompt > 0 || currentCandidate > 0) {
-		currentTotal = currentPrompt + currentCandidate
-	}
 
 	return prevPrompt + currentPrompt, prevCandidate + currentCandidate, prevTotal + currentTotal
 }
@@ -461,6 +455,7 @@ const (
 // spanMetadata groups various observational data points in a single structure
 // to keep the ADK State clean.
 type spanMetadata struct {
+	HasUsage            bool
 	StartTime           time.Time
 	PromptTokens        int64
 	CandidateTokens     int64

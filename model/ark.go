@@ -153,6 +153,8 @@ func isArkAuthError(err error) bool {
 }
 
 func (m *arkModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	address := arkruntime.NewClientConfig("", "", "", arkClientOptions(m.config)...).BaseURL
+	observability.SetModelServerAddress(ctx, address)
 	maybeAppendUserContent(req)
 
 	arkReq, err := m.convertArkRequest(req)
@@ -649,9 +651,6 @@ func buildArkUsageMetadata(usage *arkmodel.Usage) *genai.GenerateContentResponse
 	promptTokens := usage.PromptTokens
 	completionTokens := usage.CompletionTokens
 	totalTokens := usage.TotalTokens
-	if totalTokens == 0 && (promptTokens > 0 || completionTokens > 0) {
-		totalTokens = promptTokens + completionTokens
-	}
 
 	metadata := &genai.GenerateContentResponseUsageMetadata{
 		PromptTokenCount:     int32(promptTokens),

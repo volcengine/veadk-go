@@ -68,6 +68,7 @@ func TestAdapterModelTelemetry(t *testing.T) {
 					require.Equal(t, expectedModel, attrs["gen_ai.request.model"].AsString())
 					require.Equal(t, expectedModel, attrs["gen_ai.response.model"].AsString())
 					require.Equal(t, "chat", attrs["gen_ai.request.type"].AsString())
+					require.Equal(t, server.URL, attrs["server.address"].AsString())
 					require.Equal(t, int64(20), attrs["gen_ai.usage.input_tokens"].AsInt64())
 					require.Equal(t, int64(8), attrs["gen_ai.usage.output_tokens"].AsInt64())
 					require.Equal(t, int64(35), attrs["gen_ai.usage.total_tokens"].AsInt64())
