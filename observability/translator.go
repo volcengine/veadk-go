@@ -132,6 +132,7 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 
 	// If it's an LLM span and has request model but no response model, set response model to request model
 	if kind == translatedSpanLLM {
+		newAttrs = appendLLMContentAttributes(newAttrs)
 		reqModel := getStringAttrFromList(newAttrs, AttrGenAIRequestModel, "")
 		respModel := getStringAttrFromList(newAttrs, AttrGenAIResponseModel, "")
 		if reqModel != "" && respModel == "" {
@@ -147,6 +148,25 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 	}
 
 	return newAttrs
+}
+
+// ADK v2.3 records messages as JSON strings. Keep the native attributes and
+// expose the same payload through the input/output fields used by exporters.
+// Existing canonical values, including values mapped from older ADK versions,
+// take precedence over the new message attributes.
+func appendLLMContentAttributes(attrs []attribute.KeyValue) []attribute.KeyValue {
+	for _, mapping := range [][2]string{
+		{AttrGenAIInputMessages, AttrInputValue},
+		{AttrGenAIOutputMessages, AttrOutputValue},
+	} {
+		if hasAttrFromList(attrs, mapping[1]) {
+			continue
+		}
+		if value := getStringAttrFromList(attrs, mapping[0], ""); value != "" {
+			attrs = append(attrs, attribute.String(mapping[1], value))
+		}
+	}
+	return attrs
 }
 
 func scanToolSpanRawData(attrs []attribute.KeyValue) (map[string]bool, toolSpanRawData) {
@@ -292,7 +312,7 @@ func (p *translatedSpan) Events() []trace.Event {
 	if !p.isLLMSpan() {
 		return baseEvents
 	}
-	return appendLLMEventsFromAttributes(p.ReadOnlySpan.Attributes(), baseEvents, p.ReadOnlySpan.StartTime())
+	return appendLLMEventsFromAttributes(p.Attributes(), baseEvents, p.ReadOnlySpan.StartTime())
 }
 
 func (p *translatedSpan) isLLMSpan() bool {

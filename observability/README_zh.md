@@ -78,6 +78,18 @@ observability:
 - `OBSERVABILITY_OPENTELEMETRY_APMPLUS_API_KEY`
 - `VEADK_MODEL_PROVIDER` - 设置模型提供商
 
+LLM 消息正文需要显式开启。使用 ADK v2.3 时，在进程启动前设置：
+
+```bash
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+```
+
+导出器保留 `gen_ai.input.messages` / `gen_ai.output.messages`，同时将其 JSON
+正文映射到 `input.value` / `output.value` 和 prompt/completion span 事件。
+已有的 `input.value` / `output.value` 优先。`SPAN_AND_EVENT` 还会在 ADK 日志记录中
+采集正文；`true` 或 `EVENT_ONLY` 仅采集日志正文，不写入 span。未设置时不采集正文。
+ADK 会省略 JSON 编码超过 60 KiB 的正文属性。
+
 只要配置了至少一个 trace exporter，就会自动启用 trace 导出。
 
 ## 使用方法

@@ -76,7 +76,7 @@ func TestOTLPServerBlackbox(t *testing.T) {
 			}
 			switch mode {
 			case "batch":
-				cmd.Env = append(cmd.Env, "OTEL_BSP_SCHEDULE_DELAY=50")
+				cmd.Env = append(cmd.Env, "OTEL_BSP_SCHEDULE_DELAY=50", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY")
 			case "disabled":
 				cmd.Env = append(cmd.Env, "OTEL_SDK_DISABLED=true")
 			case "none":
@@ -163,6 +163,19 @@ func TestOTLPServerBlackbox(t *testing.T) {
 							for _, s := range ss.Spans {
 								if strings.Contains(s.Name, "llm") || strings.Contains(s.Name, "model") {
 									foundModel = true
+									values := make(map[string]string)
+									for _, attr := range s.Attributes {
+										values[attr.Key] = attr.Value.GetStringValue()
+									}
+									if mode == "batch" {
+										require.Contains(t, values["input.value"], "synthetic request")
+										require.Contains(t, values["output.value"], "otlp-agent-ok")
+										require.JSONEq(t, values["gen_ai.input.messages"], values["input.value"])
+										require.JSONEq(t, values["gen_ai.output.messages"], values["output.value"])
+									} else {
+										require.Empty(t, values["input.value"])
+										require.Empty(t, values["output.value"])
+									}
 								}
 							}
 						}

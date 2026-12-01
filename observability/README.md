@@ -78,6 +78,21 @@ All settings can be overridden via environment variables:
 - `OBSERVABILITY_OPENTELEMETRY_APMPLUS_API_KEY`
 - `VEADK_MODEL_PROVIDER` - Set model provider
 
+LLM message content is opt-in. With ADK v2.3, set this before starting
+the process to include request and response messages in traces:
+
+```bash
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+```
+
+The exporter preserves `gen_ai.input.messages` / `gen_ai.output.messages` and
+also exposes their JSON payloads as `input.value` / `output.value` and
+prompt/completion span events. Existing `input.value` / `output.value` values
+take precedence. `SPAN_AND_EVENT` additionally captures content in ADK log
+records; `true` or `EVENT_ONLY` captures log records only, without span content.
+When unset, message content is omitted. ADK omits any content attribute whose
+JSON encoding exceeds 60 KiB.
+
 Trace exporting is enabled automatically when at least one trace exporter is configured.
 
 

@@ -174,6 +174,8 @@ const (
 	AttrGenAIUsageCacheCreationInputTokens = "gen_ai.usage.cache_creation_input_tokens"
 	AttrGenAIUsageCacheReadInputTokens     = "gen_ai.usage.cache_read_input_tokens"
 	AttrGenAIMessages                      = "gen_ai.messages"
+	AttrGenAIInputMessages                 = "gen_ai.input.messages"
+	AttrGenAIOutputMessages                = "gen_ai.output.messages"
 	AttrGenAIChoice                        = "gen_ai.choice"
 	AttrGenAIResponsePromptTokenCount      = "gen_ai.response.prompt_token_count"
 	AttrGenAIResponseCandidatesTokenCount  = "gen_ai.response.candidates_token_count"
