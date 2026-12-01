@@ -146,6 +146,7 @@ func messageEvent(message contentMessage, output bool, t time.Time) sdktrace.Eve
 	} else if role == "user" {
 		name = EventGenAIUserMessage
 	}
+	toolIndex := 0
 	for i, part := range message.Parts {
 		switch part.Type {
 		case "text", "reasoning":
@@ -161,11 +162,12 @@ func messageEvent(message contentMessage, output bool, t time.Time) sdktrace.Eve
 				attrs = append(attrs, attribute.String(fmt.Sprintf("%s.%d.type", prefix, i), "text"), attribute.String(fmt.Sprintf("%s.%d.text", prefix, i), part.Content))
 			}
 		case "tool_call":
-			prefix := "tool_calls.0"
+			prefix := fmt.Sprintf("tool_calls.%d", toolIndex)
 			if output {
-				prefix = "message.tool_calls.0"
+				prefix = "message." + prefix
 			}
 			attrs = append(attrs, toolCallAttributes(prefix, part)...)
+			toolIndex++
 		case "uri", "blob":
 			if part.Modality == "image" {
 				prefix := fmt.Sprintf("parts.%d", i)

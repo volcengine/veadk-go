@@ -132,6 +132,9 @@ configured, `OTEL_TRACES_EXPORTER=none`, or `OTEL_SDK_DISABLED=true`. For extern
 tracer providers or plugin-specific exporter options, explicitly opt in instead.
 A wrapper directly forwards calls when the current span is not recording,
 without serializing content or creating another span.
+Wrapping preserves ADK v2.3 optional `Client()` and `GetGoogleLLMVariant()`
+capabilities only when the underlying LLM provides them, including Gemini Live
+and Vertex backend detection.
 
 Supply `ModelTelemetryConfig` with `Provider` and `ServerAddress`; these cannot
 be inferred from ADK's LLM interface. `RequestModel` specifies the actual fixed

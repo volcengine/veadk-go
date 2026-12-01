@@ -7,6 +7,7 @@ import (
 	"github.com/volcengine/veadk-go/v2/configs"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 // ModelTelemetryConfig supplies metadata unavailable through ADK's LLM interface.
@@ -23,19 +24,51 @@ type tracedModel struct {
 	metadata ModelTelemetryConfig
 }
 
+// ADK v2.3 checks these optional capabilities for live connections and Google
+// backend-specific request processing. Expose only methods the base LLM has.
+type modelClient interface{ Client() *genai.Client }
+type googleVariant interface{ GetGoogleLLMVariant() genai.Backend }
+type tracedClientModel struct {
+	*tracedModel
+	modelClient
+}
+type tracedGoogleModel struct {
+	*tracedModel
+	googleVariant
+}
+type tracedClientGoogleModel struct {
+	*tracedModel
+	modelClient
+	googleVariant
+}
+
+func (*tracedModel) tracedLLM() {}
+
 // WrapModel opts an LLM into metadata and content capture on ADK's existing
 // model span. It does not initialize exporters or create spans.
 func WrapModel(llm model.LLM, metadata ModelTelemetryConfig) model.LLM {
 	if llm == nil {
 		return nil
 	}
-	if _, ok := llm.(*tracedModel); ok {
+	if _, ok := llm.(interface{ tracedLLM() }); ok {
 		return llm
 	}
 	if metadata.Provider == "" {
 		metadata.Provider = FallbackModelProvider
 	}
-	return &tracedModel{LLM: llm, metadata: metadata}
+	wrapped := &tracedModel{LLM: llm, metadata: metadata}
+	client, hasClient := llm.(modelClient)
+	variant, hasVariant := llm.(googleVariant)
+	switch {
+	case hasClient && hasVariant:
+		return &tracedClientGoogleModel{wrapped, client, variant}
+	case hasClient:
+		return &tracedClientModel{wrapped, client}
+	case hasVariant:
+		return &tracedGoogleModel{wrapped, variant}
+	default:
+		return wrapped
+	}
 }
 
 func (m *tracedModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {

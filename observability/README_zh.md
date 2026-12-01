@@ -123,6 +123,8 @@ ModelTracingConfigured() 仅检查 trace exporter 配置，不初始化 exporter
 在无 exporter、OTEL_TRACES_EXPORTER=none、OTEL_SDK_DISABLED=true 时跳过接入。
 通过插件特有选项或外部 TracerProvider 启用观测时可显式接入，不依赖自动判断。
 包装器在当前 Span 不记录时直接透传，不序列化正文，也不创建新的模型 Span。
+包装保留底层模型已有的 ADK v2.3 可选 Client()/GetGoogleLLMVariant() 能力，
+支持 Gemini Live 和 Vertex 后端识别；不会给原模型添加其没有的能力。
 
 通过 ModelTelemetryConfig 传入 Provider、ServerAddress；ADK LLM 接口不暴露这些信息。
 RequestModel 用于指定忽略 LLMRequest.Model 的适配器实际发送的固定模型；支持请求

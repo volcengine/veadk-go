@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -15,7 +16,9 @@ func marshalPythonSDK(value any) ([]byte, error) {
 		return nil, err
 	}
 	var data any
-	if err := json.Unmarshal(encoded, &data); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil {
 		return nil, err
 	}
 	return json.Marshal(pythonSDKFields(data, reflect.TypeOf(value)))
