@@ -105,10 +105,10 @@ func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 	}
 
 	if stream {
-		return observability.TraceModelCall(ctx, req, m.name, "openai", stream, m.generateStream(ctx, openaiReq))
+		return observability.TraceModelCall(ctx, req, openaiReq.Model, "openai", stream, m.generateStream(ctx, openaiReq))
 	}
 
-	return observability.TraceModelCall(ctx, req, m.name, "openai", stream, m.generate(ctx, openaiReq))
+	return observability.TraceModelCall(ctx, req, openaiReq.Model, "openai", stream, m.generate(ctx, openaiReq))
 }
 
 type openAIRequest struct {
@@ -234,7 +234,7 @@ type promptTokensDetails struct {
 
 func (m *openAIModel) convertOpenAIRequest(req *model.LLMRequest) (*openAIRequest, error) {
 	openaiReq := &openAIRequest{
-		Model:    m.name,
+		Model:    requestModelName(req, m.name),
 		Messages: make([]message, 0),
 	}
 
@@ -471,7 +471,7 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 		var finalUsage usage
 		var usageFound bool
 		var finishedReason string
-		responseModel := m.name
+		responseModel := openaiReq.Model
 
 		for scanner.Scan() {
 			line := scanner.Text()

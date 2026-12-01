@@ -21,7 +21,7 @@ func TestTraceModelCallBeforeADKSpanEnds(t *testing.T) {
 			defer tp.Shutdown(t.Context())
 			ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content requested")
 			temperature, topP := float32(0), float32(0.8)
-			req := &model.LLMRequest{Config: &genai.GenerateContentConfig{MaxOutputTokens: 128, Temperature: &temperature, TopP: &topP}}
+			req := &model.LLMRequest{Model: "requested", Config: &genai.GenerateContentConfig{MaxOutputTokens: 128, Temperature: &temperature, TopP: &topP}}
 			usage := &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 20, CandidatesTokenCount: 8, ThoughtsTokenCount: 3, TotalTokenCount: 35, CachedContentTokenCount: 5}
 			final := &model.LLMResponse{UsageMetadata: usage, CustomMetadata: map[string]any{"response_model": "resolved"}, FinishReason: genai.FinishReasonStop}
 			responses := func(yield func(*model.LLMResponse, error) bool) {
@@ -31,7 +31,7 @@ func TestTraceModelCallBeforeADKSpanEnds(t *testing.T) {
 				yield(final, nil)
 			}
 			count := 0
-			for response, err := range TraceModelCall(ctx, req, "requested", "ark", streaming, responses) {
+			for response, err := range TraceModelCall(ctx, req, "configured-default", "ark", streaming, responses) {
 				require.NoError(t, err)
 				count++
 				if !response.Partial {
@@ -44,7 +44,7 @@ func TestTraceModelCallBeforeADKSpanEnds(t *testing.T) {
 			require.Len(t, recorder.Ended(), 1)
 			attrs := (&translatedSpan{ReadOnlySpan: recorder.Ended()[0]}).Attributes()
 			require.Equal(t, "requested", getStringAttrFromList(attrs, AttrGenAIRequestModel, ""))
-			require.Equal(t, "resolved", getStringAttrFromList(attrs, AttrGenAIResponseModel, ""))
+			require.Equal(t, "requested", getStringAttrFromList(attrs, AttrGenAIResponseModel, ""))
 			require.Equal(t, "ark", getStringAttrFromList(attrs, AttrGenAISystem, ""))
 			require.Equal(t, "chat", getStringAttrFromList(attrs, AttrGenAIRequestType, ""))
 			require.Equal(t, int64(20), getIntAttrFromList(attrs, AttrGenAIUsageInputTokens, -1))
@@ -54,6 +54,32 @@ func TestTraceModelCallBeforeADKSpanEnds(t *testing.T) {
 			require.Equal(t, int64(5), getIntAttrFromList(attrs, AttrGenAIUsageCacheReadInputTokens, -1))
 			require.Equal(t, int64(128), getIntAttrFromList(attrs, AttrGenAIRequestMaxTokens, -1))
 			require.True(t, hasAttrFromList(attrs, AttrGenAIRequestTemperature))
+		})
+	}
+}
+
+func TestTraceModelCallModelAttribution(t *testing.T) {
+	for _, tc := range []struct{ request, configured, want string }{
+		{"rewritten", "default", "rewritten"},
+		{"", "default", "default"},
+		{"", "", "<unknown_model_name>"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			defer tp.Shutdown(t.Context())
+			ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content test")
+			response := &model.LLMResponse{CustomMetadata: map[string]any{"response_model": "server-resolved"}}
+			responses := func(yield func(*model.LLMResponse, error) bool) { yield(response, nil) }
+			for _, err := range TraceModelCall(ctx, &model.LLMRequest{Model: tc.request}, tc.configured, "test", false, responses) {
+				require.NoError(t, err)
+			}
+			span.End()
+			attrs := recorder.Ended()[0].Attributes()
+			require.Equal(t, tc.want, getStringAttrFromList(attrs, AttrGenAIRequestModel, ""))
+			require.Equal(t, tc.want, getStringAttrFromList(attrs, AttrGenAIResponseModel, ""))
+			require.Equal(t, "chat", getStringAttrFromList(attrs, AttrGenAIRequestType, ""))
+			require.Equal(t, "server-resolved", response.CustomMetadata["response_model"])
 		})
 	}
 }

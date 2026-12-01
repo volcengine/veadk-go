@@ -14,10 +14,19 @@ import (
 // here, before yielding the response to ADK. It does not create another span.
 func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provider string, stream bool, responses iter.Seq2[*model.LLMResponse, error]) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
+		// Python and Java attribute both request and response model to the
+		// final LLM request, rather than a server-resolved response alias.
+		requestModel := modelName
+		if req != nil && req.Model != "" {
+			requestModel = req.Model
+		}
+		if requestModel == "" {
+			requestModel = "<unknown_model_name>"
+		}
 		span := trace.SpanFromContext(ctx)
 		if span.IsRecording() {
 			span.SetAttributes(
-				attribute.String(AttrGenAIRequestModel, modelName),
+				attribute.String(AttrGenAIRequestModel, requestModel),
 				attribute.String(AttrGenAIRequestType, OperationNameChat),
 				attribute.String(AttrGenAISystem, provider),
 				attribute.Bool(AttrGenAIIsStreaming, stream),
@@ -37,11 +46,7 @@ func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provi
 		}
 		for resp, err := range responses {
 			if span.IsRecording() && resp != nil && err == nil {
-				responseModel := modelName
-				if name, ok := resp.CustomMetadata["response_model"].(string); ok && name != "" {
-					responseModel = name
-				}
-				span.SetAttributes(attribute.String(AttrGenAIResponseModel, responseModel))
+				span.SetAttributes(attribute.String(AttrGenAIResponseModel, requestModel))
 				if resp.FinishReason != "" {
 					span.SetAttributes(attribute.String(AttrGenAIResponseFinishReason, string(resp.FinishReason)))
 				}

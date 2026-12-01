@@ -111,6 +111,12 @@ span: request/response model, request type (`chat`), streaming, configured
 sampling parameters and response usage. `gen_ai.system` identifies the adapter
 (`openai` or `ark`), overriding the global default on that LLM span. Custom
 models can use `TraceModelCall` to supply their provider and response metadata.
+Following Python/Java, both `gen_ai.request.model` and `gen_ai.response.model`
+use the final request model. A nonempty `LLMRequest.Model` overrides the adapter's
+configured default in both the outgoing request and span attributes. Direct
+callers that omit it use the configured model; if neither name is available,
+the metadata uses `<unknown_model_name>`. The server-returned model remains in
+the SDK response's `CustomMetadata["response_model"]`.
 Usage follows Python: input is `PromptTokenCount`, output is
 `CandidatesTokenCount`, total is `TotalTokenCount`, and cache reads are
 `CachedContentTokenCount`. The exporter maps ADK's cache-read key and removes

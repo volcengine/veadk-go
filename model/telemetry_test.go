@@ -19,55 +19,61 @@ import (
 func TestAdapterModelTelemetry(t *testing.T) {
 	for _, provider := range []string{"openai", "ark"} {
 		for _, stream := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/stream=%t", provider, stream), func(t *testing.T) {
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					var req struct {
-						Model  string `json:"model"`
-						Stream bool   `json:"stream"`
-					}
-					if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "requested" || req.Stream != stream {
-						http.Error(w, "unexpected model request", 400)
-						return
-					}
-					if stream {
-						w.Header().Set("Content-Type", "text/event-stream")
-						fmt.Fprint(w, "data: {\"id\":\"test\",\"model\":\"resolved\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"total_tokens\":35,\"prompt_tokens_details\":{\"cached_tokens\":5}}}\n\ndata: [DONE]\n\n")
+			for _, requestName := range []string{"", "requested", "rewritten"} {
+				expectedModel := requestName
+				if expectedModel == "" {
+					expectedModel = "requested"
+				}
+				t.Run(fmt.Sprintf("%s/stream=%t/request=%s", provider, stream, requestName), func(t *testing.T) {
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						var req struct {
+							Model  string `json:"model"`
+							Stream bool   `json:"stream"`
+						}
+						if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != expectedModel || req.Stream != stream {
+							http.Error(w, "unexpected model request", 400)
+							return
+						}
+						if stream {
+							w.Header().Set("Content-Type", "text/event-stream")
+							fmt.Fprint(w, "data: {\"id\":\"test\",\"model\":\"resolved\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"total_tokens\":35,\"prompt_tokens_details\":{\"cached_tokens\":5}}}\n\ndata: [DONE]\n\n")
+						} else {
+							w.Header().Set("Content-Type", "application/json")
+							fmt.Fprint(w, `{"id":"test","model":"resolved","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":8,"total_tokens":35,"prompt_tokens_details":{"cached_tokens":5}}}`)
+						}
+					}))
+					defer server.Close()
+					var llm adkmodel.LLM
+					var err error
+					if provider == "ark" {
+						llm, err = NewArkModel(context.Background(), "requested", &ArkClientConfig{APIKey: "synthetic", BaseURL: server.URL})
 					} else {
-						w.Header().Set("Content-Type", "application/json")
-						fmt.Fprint(w, `{"id":"test","model":"resolved","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":8,"total_tokens":35,"prompt_tokens_details":{"cached_tokens":5}}}`)
+						llm, err = NewOpenAIModel(context.Background(), "requested", &ClientConfig{APIKey: "synthetic", BaseURL: server.URL})
 					}
-				}))
-				defer server.Close()
-				var llm adkmodel.LLM
-				var err error
-				if provider == "ark" {
-					llm, err = NewArkModel(context.Background(), "requested", &ArkClientConfig{APIKey: "synthetic", BaseURL: server.URL})
-				} else {
-					llm, err = NewOpenAIModel(context.Background(), "requested", &ClientConfig{APIKey: "synthetic", BaseURL: server.URL})
-				}
-				require.NoError(t, err)
-				recorder := tracetest.NewSpanRecorder()
-				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-				defer tp.Shutdown(t.Context())
-				ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content requested")
-				for _, err := range llm.GenerateContent(ctx, &adkmodel.LLMRequest{Contents: genai.Text("hello")}, stream) {
 					require.NoError(t, err)
-				}
-				span.End()
-				require.Len(t, recorder.Ended(), 1)
-				attrs := make(map[string]attribute.Value)
-				for _, kv := range recorder.Ended()[0].Attributes() {
-					attrs[string(kv.Key)] = kv.Value
-				}
-				require.Equal(t, provider, attrs["gen_ai.system"].AsString())
-				require.Equal(t, "requested", attrs["gen_ai.request.model"].AsString())
-				require.Equal(t, "resolved", attrs["gen_ai.response.model"].AsString())
-				require.Equal(t, "chat", attrs["gen_ai.request.type"].AsString())
-				require.Equal(t, int64(20), attrs["gen_ai.usage.input_tokens"].AsInt64())
-				require.Equal(t, int64(8), attrs["gen_ai.usage.output_tokens"].AsInt64())
-				require.Equal(t, int64(35), attrs["gen_ai.usage.total_tokens"].AsInt64())
-				require.Equal(t, int64(5), attrs["gen_ai.usage.cache_read_input_tokens"].AsInt64())
-			})
+					recorder := tracetest.NewSpanRecorder()
+					tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+					defer tp.Shutdown(t.Context())
+					ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content requested")
+					for _, err := range llm.GenerateContent(ctx, &adkmodel.LLMRequest{Model: requestName, Contents: genai.Text("hello")}, stream) {
+						require.NoError(t, err)
+					}
+					span.End()
+					require.Len(t, recorder.Ended(), 1)
+					attrs := make(map[string]attribute.Value)
+					for _, kv := range recorder.Ended()[0].Attributes() {
+						attrs[string(kv.Key)] = kv.Value
+					}
+					require.Equal(t, provider, attrs["gen_ai.system"].AsString())
+					require.Equal(t, expectedModel, attrs["gen_ai.request.model"].AsString())
+					require.Equal(t, expectedModel, attrs["gen_ai.response.model"].AsString())
+					require.Equal(t, "chat", attrs["gen_ai.request.type"].AsString())
+					require.Equal(t, int64(20), attrs["gen_ai.usage.input_tokens"].AsInt64())
+					require.Equal(t, int64(8), attrs["gen_ai.usage.output_tokens"].AsInt64())
+					require.Equal(t, int64(35), attrs["gen_ai.usage.total_tokens"].AsInt64())
+					require.Equal(t, int64(5), attrs["gen_ai.usage.cache_read_input_tokens"].AsInt64())
+				})
+			}
 		}
 	}
 }

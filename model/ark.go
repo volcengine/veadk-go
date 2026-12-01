@@ -161,15 +161,15 @@ func (m *arkModel) GenerateContent(ctx context.Context, req *model.LLMRequest, s
 	}
 
 	if stream {
-		return observability.TraceModelCall(ctx, req, m.name, "ark", stream, m.generateStream(ctx, arkReq))
+		return observability.TraceModelCall(ctx, req, arkReq.Model, "ark", stream, m.generateStream(ctx, arkReq))
 	}
-	return observability.TraceModelCall(ctx, req, m.name, "ark", stream, m.generate(ctx, arkReq))
+	return observability.TraceModelCall(ctx, req, arkReq.Model, "ark", stream, m.generate(ctx, arkReq))
 }
 
 // convertArkRequest converts a genai LLMRequest to an ARK SDK CreateChatCompletionRequest.
 func (m *arkModel) convertArkRequest(req *model.LLMRequest) (*arkmodel.CreateChatCompletionRequest, error) {
 	arkReq := &arkmodel.CreateChatCompletionRequest{
-		Model:    m.name,
+		Model:    requestModelName(req, m.name),
 		Messages: make([]*arkmodel.ChatCompletionMessage, 0),
 		StreamOptions: &arkmodel.StreamOptions{
 			IncludeUsage: true,
@@ -448,7 +448,7 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 		var accToolCalls []*arkmodel.ToolCall
 		var finalUsage *arkmodel.Usage
 		var finishReason arkmodel.FinishReason
-		responseModel := m.name
+		responseModel := arkReq.Model
 
 		for {
 			chunk, err := stream.Recv()
