@@ -1,13 +1,15 @@
 package observability
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/genai"
-	"testing"
 )
 
 func TestAgentInputImageEvents(t *testing.T) {
@@ -39,4 +41,22 @@ func TestSerializeAgentContentNil(t *testing.T) {
 	t.Setenv(traceContentEnv, "")
 	require.Empty(t, serializeAgentInput(nil))
 	require.Empty(t, serializeAgentOutput(nil))
+}
+
+func TestReviewSDKJSONPreservesBusinessNumbers(t *testing.T) {
+	content := &genai.Content{Role: "model", Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "lookup", Args: map[string]any{
+		"recordId": int64(9007199254740993), "nestedData": map[string]any{"unsignedId": uint64(18446744073709551615), "negativeId": int64(-9007199254740993)}, "decimalValue": json.Number("1234567890.123456789"),
+	}}}}}
+	encoded, err := marshalPythonSDK(content)
+	require.NoError(t, err)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var parsed map[string]any
+	require.NoError(t, decoder.Decode(&parsed))
+	args := parsed["parts"].([]any)[0].(map[string]any)["function_call"].(map[string]any)["args"].(map[string]any)
+	require.Equal(t, "9007199254740993", args["recordId"].(json.Number).String())
+	nested := args["nestedData"].(map[string]any)
+	require.Equal(t, "18446744073709551615", nested["unsignedId"].(json.Number).String())
+	require.Equal(t, "-9007199254740993", nested["negativeId"].(json.Number).String())
+	require.Equal(t, "1234567890.123456789", args["decimalValue"].(json.Number).String())
 }
