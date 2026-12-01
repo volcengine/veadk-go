@@ -130,17 +130,32 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 	// If it's an LLM span and has request model but no response model, set response model to request model
 	if kind == translatedSpanLLM {
 		newAttrs = appendLLMProtocolAttributes(newAttrs)
+		if !hasAttrFromList(newAttrs, AttrGenAIRequestType) {
+			newAttrs = append(newAttrs, attribute.String(AttrGenAIRequestType, OperationNameChat))
+		}
 		reqModel := getStringAttrFromList(newAttrs, AttrGenAIRequestModel, "")
 		respModel := getStringAttrFromList(newAttrs, AttrGenAIResponseModel, "")
 		if reqModel != "" && respModel == "" {
 			newAttrs = append(newAttrs, attribute.String(AttrGenAIResponseModel, reqModel))
 		}
-		// Calculate total tokens if input and output tokens are present but total is missing
+		// ADK includes reasoning in output tokens; Python uses CandidatesTokenCount.
+		// Keep the native count for deriving total before projecting Python's output.
 		inputTokens := getIntAttrFromList(newAttrs, AttrGenAIUsageInputTokens, 0)
 		outputTokens := getIntAttrFromList(newAttrs, AttrGenAIUsageOutputTokens, 0)
 		hasTotal := hasAttrFromList(newAttrs, AttrGenAIUsageTotalTokens)
-		if inputTokens > 0 && outputTokens > 0 && !hasTotal {
+		if hasAttrFromList(newAttrs, AttrGenAIUsageInputTokens) && hasAttrFromList(newAttrs, AttrGenAIUsageOutputTokens) && !hasTotal {
 			newAttrs = append(newAttrs, attribute.Int64(AttrGenAIUsageTotalTokens, inputTokens+outputTokens))
+		}
+		reasoning := getIntAttrFromList(newAttrs, "gen_ai.usage.reasoning.output_tokens", 0)
+		if reasoning > 0 && outputTokens >= reasoning {
+			for i := range newAttrs {
+				if string(newAttrs[i].Key) == AttrGenAIUsageOutputTokens {
+					newAttrs[i] = attribute.Int64(AttrGenAIUsageOutputTokens, outputTokens-reasoning)
+				}
+			}
+		}
+		if !hasAttrFromList(newAttrs, AttrGenAIUsageCacheReadInputTokens) && hasAttrFromList(newAttrs, "gen_ai.usage.cache_read.input_tokens") {
+			newAttrs = append(newAttrs, attribute.Int64(AttrGenAIUsageCacheReadInputTokens, getIntAttrFromList(newAttrs, "gen_ai.usage.cache_read.input_tokens", 0)))
 		}
 	}
 

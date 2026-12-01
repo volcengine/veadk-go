@@ -39,6 +39,7 @@ VeADK Go implements the following span attribute categories as documented in [Py
 - `gen_ai.usage.input_tokens` - Input token count
 - `gen_ai.usage.output_tokens` - Output token count
 - `gen_ai.usage.total_tokens` - Total token count
+- `gen_ai.usage.cache_read_input_tokens` - Cached input tokens (Python field name)
 - `gen_ai.prompt` - Input messages
 - `gen_ai.completion` - Output messages
 - `gen_ai.messages` - Complete message events
@@ -104,6 +105,21 @@ Text/reasoning output uses `gen_ai.output` with a `messages` array whose parts
 contain `type` and `content`, following veadk-python. Tool and multimodal output
 falls back to the SDK Content object. Agent outputs are scoped by invocation,
 branch and agent so parallel sub-agents do not share their final content.
+
+The OpenAI and Ark adapters record model metadata before ADK ends the model
+span: request/response model, request type (`chat`), streaming, configured
+sampling parameters and response usage. `gen_ai.system` identifies the adapter
+(`openai` or `ark`), overriding the global default on that LLM span. Custom
+models can use `TraceModelCall` to supply their provider and response metadata.
+Usage follows Python: input is `PromptTokenCount`, output is
+`CandidatesTokenCount`, total is `TotalTokenCount`, and cache reads are
+`CachedContentTokenCount`. The exporter maps ADK's cache-read key and removes
+separately reported reasoning tokens from its output count. Without an explicit
+total, it derives one only when both native input and output counts are known.
+Absent usage remains absent; explicit zero values are preserved. Cache reads
+do not imply cache creation usage. These fields do not require message capture.
+The OTLP example uses provider `fixture` and synthetic counts (20 input, 8
+output, 28 total, 5 cached); it makes no external model request.
 
 Trace exporting is enabled automatically when at least one trace exporter is configured.
 

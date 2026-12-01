@@ -1,0 +1,62 @@
+package observability
+
+import (
+	"context"
+	"iter"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/adk/v2/model"
+)
+
+// TraceModelCall enriches ADK's owning model span before ADK ends it. Model
+// callbacks run outside that span, so response-only metadata must be recorded
+// here, before yielding the response to ADK. It does not create another span.
+func TraceModelCall(ctx context.Context, req *model.LLMRequest, modelName, provider string, stream bool, responses iter.Seq2[*model.LLMResponse, error]) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		span := trace.SpanFromContext(ctx)
+		if span.IsRecording() {
+			span.SetAttributes(
+				attribute.String(AttrGenAIRequestModel, modelName),
+				attribute.String(AttrGenAIRequestType, OperationNameChat),
+				attribute.String(AttrGenAISystem, provider),
+				attribute.Bool(AttrGenAIIsStreaming, stream),
+			)
+			if req != nil && req.Config != nil {
+				cfg := req.Config
+				if cfg.MaxOutputTokens != 0 {
+					span.SetAttributes(attribute.Int(AttrGenAIRequestMaxTokens, int(cfg.MaxOutputTokens)))
+				}
+				if cfg.Temperature != nil {
+					span.SetAttributes(attribute.Float64(AttrGenAIRequestTemperature, float64(*cfg.Temperature)))
+				}
+				if cfg.TopP != nil {
+					span.SetAttributes(attribute.Float64(AttrGenAIRequestTopP, float64(*cfg.TopP)))
+				}
+			}
+		}
+		for resp, err := range responses {
+			if span.IsRecording() && resp != nil && err == nil {
+				responseModel := modelName
+				if name, ok := resp.CustomMetadata["response_model"].(string); ok && name != "" {
+					responseModel = name
+				}
+				span.SetAttributes(attribute.String(AttrGenAIResponseModel, responseModel))
+				if resp.FinishReason != "" {
+					span.SetAttributes(attribute.String(AttrGenAIResponseFinishReason, string(resp.FinishReason)))
+				}
+				if usage := resp.UsageMetadata; usage != nil {
+					span.SetAttributes(
+						attribute.Int64(AttrGenAIUsageInputTokens, int64(usage.PromptTokenCount)),
+						attribute.Int64(AttrGenAIUsageOutputTokens, int64(usage.CandidatesTokenCount)),
+						attribute.Int64(AttrGenAIUsageTotalTokens, int64(usage.TotalTokenCount)),
+						attribute.Int64(AttrGenAIUsageCacheReadInputTokens, int64(usage.CachedContentTokenCount)),
+					)
+				}
+			}
+			if !yield(resp, err) {
+				return
+			}
+		}
+	}
+}

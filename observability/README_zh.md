@@ -39,6 +39,7 @@ VeADK Go 实现了以下 Span 属性类别，详见 [Python ADK Span 属性文�
 - `gen_ai.usage.input_tokens` - 输入 Token 数
 - `gen_ai.usage.output_tokens` - 输出 Token 数
 - `gen_ai.usage.total_tokens` - 总 Token 数
+- `gen_ai.usage.cache_read_input_tokens` - 缓存命中 Input Token 数（Python 字段名）
 - `gen_ai.prompt` - 输入消息
 - `gen_ai.completion` - 输出消息
 - `gen_ai.messages` - 完整消息事件
@@ -100,6 +101,19 @@ Invocation 和 Agent span 的 `gen_ai.input` 使用 SDK Content JSON 对象。
 包含 `type` 与 `content`；工具和多模态输出回退到 SDK Content 对象。
 Agent 输出按 invocation、branch
 和 agent 隔离，避免并行子 Agent 的最终内容相互覆盖。
+
+OpenAI 和 Ark 适配器在 ADK 结束模型 span 前写入请求/响应模型、请求类型
+（`chat`）、是否流式、已配置的采样参数及响应 usage。LLM span 的
+`gen_ai.system` 使用适配器类型（`openai` 或 `ark`），覆盖全局默认值。
+自定义模型可通过 `TraceModelCall` 提供自身 provider 和响应元数据。
+用量与 Python 对齐：Input 使用 `PromptTokenCount`，Output 使用
+`CandidatesTokenCount`，Total 使用 `TotalTokenCount`，缓存命中使用
+`CachedContentTokenCount`。导出器转换 ADK 的缓存字段名，并从 ADK Output
+中扣除单独上报的 reasoning token；缺少显式 Total 时，仅在原始 Input 和
+Output 都已知的情况下计算。未知 usage 不补零，明确返回的零值会保留。
+缓存命中不作为缓存创建用量。这些字段不依赖正文采集开关。
+OTLP 示例的 provider 为 `fixture`，用量为模拟值（Input 20、Output 8、Total 28、
+缓存命中 5），不会请求外部模型。
 
 只要配置了至少一个 trace exporter，就会自动启用 trace 导出。
 

@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/volcengine-go-sdk/service/arkruntime"
 	arkmodel "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"github.com/volcengine/volcengine-go-sdk/volcengine"
@@ -160,9 +161,9 @@ func (m *arkModel) GenerateContent(ctx context.Context, req *model.LLMRequest, s
 	}
 
 	if stream {
-		return m.generateStream(ctx, arkReq)
+		return observability.TraceModelCall(ctx, req, m.name, "ark", stream, m.generateStream(ctx, arkReq))
 	}
-	return m.generate(ctx, arkReq)
+	return observability.TraceModelCall(ctx, req, m.name, "ark", stream, m.generate(ctx, arkReq))
 }
 
 // convertArkRequest converts a genai LLMRequest to an ARK SDK CreateChatCompletionRequest.
@@ -447,6 +448,7 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 		var accToolCalls []*arkmodel.ToolCall
 		var finalUsage *arkmodel.Usage
 		var finishReason arkmodel.FinishReason
+		responseModel := m.name
 
 		for {
 			chunk, err := stream.Recv()
@@ -456,6 +458,9 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 			if err != nil {
 				yield(nil, fmt.Errorf("ark: stream recv failed: %w", err))
 				return
+			}
+			if chunk.Model != "" {
+				responseModel = chunk.Model
 			}
 
 			if chunk.Usage != nil {
@@ -535,6 +540,7 @@ func (m *arkModel) generateStream(ctx context.Context, arkReq *arkmodel.CreateCh
 				finishReason = arkmodel.FinishReasonStop
 			}
 			finalResp := m.buildArkFinalResponse(textBuffer.String(), reasoningBuffer.String(), accToolCalls, finalUsage, finishReason)
+			finalResp.CustomMetadata["response_model"] = responseModel
 			yield(finalResp, nil)
 		}
 	}

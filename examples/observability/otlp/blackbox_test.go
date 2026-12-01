@@ -187,9 +187,19 @@ func TestOTLPServerBlackbox(t *testing.T) {
 								if strings.Contains(s.Name, "llm") || strings.Contains(s.Name, "model") {
 									foundModel = true
 									values := make(map[string]string)
+									usage := make(map[string]int64)
 									for _, attr := range s.Attributes {
 										values[attr.Key] = attr.Value.GetStringValue()
+										usage[attr.Key] = attr.Value.GetIntValue()
 									}
+									require.Equal(t, "otlp-fixture", values["gen_ai.request.model"])
+									require.Equal(t, "otlp-fixture", values["gen_ai.response.model"])
+									require.Equal(t, "chat", values["gen_ai.request.type"])
+									require.Equal(t, "fixture", values["gen_ai.system"])
+									require.Equal(t, int64(20), usage["gen_ai.usage.input_tokens"])
+									require.Equal(t, int64(8), usage["gen_ai.usage.output_tokens"])
+									require.Equal(t, int64(28), usage["gen_ai.usage.total_tokens"])
+									require.Equal(t, int64(5), usage["gen_ai.usage.cache_read_input_tokens"])
 									if mode == "batch" {
 										require.Equal(t, "user", values["gen_ai.prompt.0.role"])
 										require.Equal(t, "synthetic request", values["gen_ai.prompt.0.content"])

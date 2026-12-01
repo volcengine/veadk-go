@@ -13,6 +13,7 @@ import (
 
 	"github.com/volcengine/veadk-go/v2/apps"
 	"github.com/volcengine/veadk-go/v2/apps/simple_app"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
@@ -22,10 +23,18 @@ import (
 type fixtureModel struct{}
 
 func (fixtureModel) Name() string { return "otlp-fixture" }
-func (fixtureModel) GenerateContent(_ context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
-	return func(yield func(*model.LLMResponse, error) bool) {
-		yield(&model.LLMResponse{Content: genai.NewContentFromText("otlp-agent-ok", "model"), TurnComplete: true}, nil)
+func (m fixtureModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	// Synthetic counts exercise the usage contract; no external model is billed.
+	responses := func(yield func(*model.LLMResponse, error) bool) {
+		yield(&model.LLMResponse{
+			Content: genai.NewContentFromText("otlp-agent-ok", "model"), TurnComplete: true,
+			FinishReason: genai.FinishReasonStop,
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount: 20, CandidatesTokenCount: 8, TotalTokenCount: 28, CachedContentTokenCount: 5,
+			},
+		}, nil)
 	}
+	return observability.TraceModelCall(ctx, req, m.Name(), "fixture", stream, responses)
 }
 func main() {
 	port := flag.Int("port", 8000, "local HTTP port")

@@ -30,6 +30,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/volcengine/veadk-go/v2/common"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 )
@@ -104,10 +105,10 @@ func (m *openAIModel) GenerateContent(ctx context.Context, req *model.LLMRequest
 	}
 
 	if stream {
-		return m.generateStream(ctx, openaiReq)
+		return observability.TraceModelCall(ctx, req, m.name, "openai", stream, m.generateStream(ctx, openaiReq))
 	}
 
-	return m.generate(ctx, openaiReq)
+	return observability.TraceModelCall(ctx, req, m.name, "openai", stream, m.generate(ctx, openaiReq))
 }
 
 type openAIRequest struct {
@@ -470,6 +471,7 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 		var finalUsage usage
 		var usageFound bool
 		var finishedReason string
+		responseModel := m.name
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -485,6 +487,9 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 			var chunk response
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				continue
+			}
+			if chunk.Model != "" {
+				responseModel = chunk.Model
 			}
 
 			if chunk.Usage != nil {
@@ -580,6 +585,7 @@ func (m *openAIModel) generateStream(ctx context.Context, openaiReq *openAIReque
 				finishedReason = "stop"
 			}
 			finalResp := m.buildFinalResponse(textBuffer.String(), reasoningBuffer.String(), toolCalls, u, finishedReason)
+			finalResp.CustomMetadata["response_model"] = responseModel
 			yield(finalResp, nil)
 		}
 	}
