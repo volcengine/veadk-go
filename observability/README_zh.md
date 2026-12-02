@@ -39,6 +39,7 @@ VeADK Go 实现了以下 Span 属性类别，详见 [Python ADK Span 属性文�
 - `gen_ai.usage.input_tokens` - 输入 Token 数
 - `gen_ai.usage.output_tokens` - 输出 Token 数
 - `gen_ai.usage.total_tokens` - 总 Token 数
+- `gen_ai.usage.cache_read_input_tokens` - 缓存命中 Input Token 数（Python 字段名）
 - `gen_ai.prompt` - 输入消息
 - `gen_ai.completion` - 输出消息
 - `gen_ai.messages` - 完整消息事件
@@ -77,6 +78,83 @@ observability:
 - `OBSERVABILITY_OPENTELEMETRY_COZELOOP_API_KEY`
 - `OBSERVABILITY_OPENTELEMETRY_APMPLUS_API_KEY`
 - `VEADK_MODEL_PROVIDER` - 设置模型提供商
+
+LLM 消息正文需要显式开启。使用 ADK v2.3 时，在进程启动前设置：
+
+```bash
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+```
+
+导出器保留 `gen_ai.input.messages` / `gen_ai.output.messages`。
+`SPAN_AND_EVENT` 还会在 ADK 日志记录中采集正文；`true` 或 `EVENT_ONLY` 仅采集日志正文，
+不写入 span。未设置时 ADK 不采集 LLM 正文。
+ADK 会省略 JSON 编码超过 60 KiB 的正文属性。
+
+统一正文开关为 `observability.opentelemetry.trace_content`，对应环境变量
+`OBSERVABILITY_OPENTELEMETRY_TRACE_CONTENT`。显式 false 在 ADK 首次调用前
+关闭各层 span 正文及 ADK 消息日志；true 未指定标准 capture mode 时采用
+SPAN_ONLY，已指定时保留其 span/log 目的地语义。Go 默认仍为 opt-in，配置在
+启动时生效，不支持运行时切换 ADK 缓存的模式。Invocation、Agent、LLM、工具
+及工具已有别名均遵守该策略；模型、身份、用量和函数声明元数据继续保留。
+
+为兼容 Python/Java 的消费协议，LLM 消息还会生成索引属性
+`gen_ai.prompt.N.*` / `gen_ai.completion.N.*`，以及按角色拆分的
+system/user/assistant/tool 事件。兼容字段中的输出角色为 `model`，原始 ADK
+消息仍保留 `assistant`。Choice 事件使用 `message.role`、`message.content` 或
+`message.parts.*`，工具调用使用 `tool_calls.0.function.arguments`。LLM 和 Agent span 不额外生成 `input.value` / `output.value` 别名。
+
+Invocation 和 Agent span 的 `gen_ai.input` 使用 SDK Content JSON 对象。
+纯文本/思考输出的 `gen_ai.output` 按 veadk-python 使用 `messages` 数组，parts
+包含 `type` 与 `content`；工具和多模态输出回退到 SDK Content 对象。
+Agent 输出按 invocation、branch
+和 agent 隔离，避免并行子 Agent 的最终内容相互覆盖。
+
+SDK Content 回退使用 Python snake_case，仅转换 SDK 字段，不改写工具参数和
+结果中的业务 key；二进制 SDK 数据采用 Python 的 `<not serializable>` 占位值。
+provider 从当前 Agent 配置传入，各子 Agent 分别记录，只有入口 Agent 更新
+Invocation provider；无来源时使用 unknown，不使用全局默认猜测真实 provider。
+
+模型观测位于 `observability.WrapModel`，Ark/OpenAI 适配器及 VeADK Agent 构造
+均不依赖观测包。配置 exporter 或注册 NewPlugin 不会自动替换模型或安装身份回调。
+启用观测的调用方先创建原模型，在构造 Agent 前显式包装 Config.Model，并通过
+现有 BeforeAgentCallbacks 接入 AgentTelemetryCallback；OTLP 示例展示了完整接入。
+
+ModelTracingConfigured() 仅检查 trace exporter 配置，不初始化 exporter。调用方可用它
+在无 exporter、OTEL_TRACES_EXPORTER=none、OTEL_SDK_DISABLED=true 时跳过接入。
+通过插件特有选项或外部 TracerProvider 启用观测时可显式接入，不依赖自动判断。
+包装器在当前 Span 不记录时直接透传，不序列化正文，也不创建新的模型 Span。
+包装保留底层模型已有的 ADK v2.3 可选 Client()/GetGoogleLLMVariant() 能力，
+支持 Gemini Live 和 Vertex 后端识别；不会给原模型添加其没有的能力。
+
+通过 ModelTelemetryConfig 传入 Provider、ServerAddress；ADK LLM 接口不暴露这些信息。
+RequestModel 用于指定忽略 LLMRequest.Model 的适配器实际发送的固定模型；支持请求
+覆盖的自定义模型可留空。身份回调传入相同 provider，记录 Agent 及入口 Invocation。
+无法获取的元数据使用 unknown，不猜测私有配置。
+
+包装器在 ADK 结束已有模型 Span 前写入请求/响应模型、请求类型（chat）、
+流式标志、采样参数和用量。身份回调记录各 Agent provider，仅入口 Agent 更新
+Invocation 身份。两种模型字段均描述实际请求模型；内置 Ark/OpenAI 保留原有的
+固定配置模型行为，观测不改写实际请求或模型响应元数据。
+用量与 Python 对齐：Input 使用 `PromptTokenCount`，Output 使用
+`CandidatesTokenCount`，Total 使用 `TotalTokenCount`，缓存命中使用
+`CachedContentTokenCount`。导出器转换 ADK 的缓存字段名，并从 ADK Output
+中扣除单独上报的 reasoning token；缺少显式 Total 时，仅在原始 Input 和
+Output 都已知的情况下计算。未知 usage 不补零，明确返回的零值会保留。
+缓存命中不作为缓存创建用量。这些字段不依赖正文采集开关。
+OTLP 示例的 provider 为 `fixture`，用量为模拟值（Input 20、Output 8、Total 28、
+缓存命中 5），不会请求外部模型。
+
+包装器根据传入配置补充完整模型 API base 的 `server.address`，以及最终请求中的
+`gen_ai.request.functions.N.name/description/parameters`，支持 Schema 和
+ParametersJsonSchema。实际 finish reason 保留，缺失 finish/stop reason 使用
+Python 占位值；包装器保留 LLM 返回的 Total=0，Invocation 的已知零用量也会保留。
+内置适配器保留原行为：原始 Total=0 且 Input/Output 非零时先推导为两者之和，
+观测层无法恢复该原始零值。
+max_tokens=0 因 Go 适配器不实际发送而省略，temperature/top_p 的显式 0 保留。
+原始请求/响应在 ADK 结束模型 span 前生成消息投影，保留图片 display_name、
+响应 part 索引及每次流式响应的 choice，请求事件每次模型调用只记录一次。
+系统正文与工具结果文本使用可还原 JSON，保留与 Python 对象 repr 的表示差异；
+SDK 未设置标量与零值的表达差异不通过修改公开 SDK 类型解决。
 
 只要配置了至少一个 trace exporter，就会自动启用 trace 导出。
 

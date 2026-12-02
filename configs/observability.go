@@ -17,6 +17,7 @@ package configs
 import (
 	"maps"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/volcengine/veadk-go/v2/utils"
@@ -60,6 +61,7 @@ type ObservabilityConfig struct {
 
 type OpenTelemetryConfig struct {
 	EnableMetrics *bool `yaml:"enable_metrics"`
+	TraceContent  *bool `yaml:"trace_content"`
 
 	// OTLP enables the standard trace exporter. Endpoint is a complete trace URL.
 	OTLP *OTLPConfig `yaml:"otlp"`
@@ -125,6 +127,9 @@ func (c *ObservabilityConfig) MapEnvToConfig() {
 		c.OpenTelemetry = &OpenTelemetryConfig{}
 	}
 	ot := c.OpenTelemetry
+	if v, err := strconv.ParseBool(os.Getenv("OBSERVABILITY_OPENTELEMETRY_TRACE_CONTENT")); err == nil {
+		ot.TraceContent = &v
+	}
 	// YAML configuration is flattened to environment variables by the config loader.
 	for _, field := range []string{"ENDPOINT", "PROTOCOL"} {
 		if v := os.Getenv("OBSERVABILITY_OPENTELEMETRY_OTLP_" + field); v != "" {
@@ -287,8 +292,14 @@ func (c *OpenTelemetryConfig) Clone() *OpenTelemetryConfig {
 		return nil
 	}
 
+	traceContent := c.TraceContent
+	if traceContent != nil {
+		value := *traceContent
+		traceContent = &value
+	}
 	return &OpenTelemetryConfig{
 		EnableMetrics: c.EnableMetrics,
+		TraceContent:  traceContent,
 		OTLP:          c.OTLP.Clone(),
 		ApmPlus:       c.ApmPlus.Clone(),
 		CozeLoop:      c.CozeLoop.Clone(),

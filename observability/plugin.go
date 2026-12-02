@@ -110,9 +110,18 @@ func (p *adkObservabilityPlugin) BeforeRun(ctx agent.InvocationContext) (*genai.
 	// (e.g. spans from HTTP middleware will be the parent)
 	_, span := p.tracer.Start(context.Context(ctx), SpanInvocation, trace.WithSpanKind(trace.SpanKindServer))
 	_ = ctx.Session().State().Set(stateKeyInvocationSpan, span)
+	if ctx.Agent() != nil {
+		_ = ctx.Session().State().Set(stateKeyEntryAgent, ctx.Agent().Name())
+	}
+	_ = ctx.Session().State().Set(stateKeyEntryBranch, ctx.Branch())
 	GetRegistry().RegisterInvocationSpan(span)
 
 	setCommonAttributesFromInvocation(ctx, span)
+	provider := FallbackModelProvider
+	if value, ok := ctx.Value(ContextKeyModelProvider).(string); ok && value != "" {
+		provider = value
+	}
+	span.SetAttributes(attribute.String(AttrGenAISystem, provider))
 	setWorkflowAttributes(span)
 
 	// 2. Link the adk trace ID to our invocation span
@@ -126,21 +135,8 @@ func (p *adkObservabilityPlugin) BeforeRun(ctx agent.InvocationContext) (*genai.
 	}
 	p.storeSpanMetadata(ctx.Session().State(), meta)
 
-	// Capture input from UserContent
-	if userContent := ctx.UserContent(); userContent != nil {
-		if val := serializeContentForTelemetry(userContent); val != "" {
-			span.SetAttributes(
-				attribute.String(AttrInputValue, val),
-				attribute.String(AttrGenAIInput, val),
-			)
-			span.AddEvent(EventGenAIUserMessage, trace.WithAttributes(
-				attribute.String(AttrGenAIMessages, val),
-			))
-			span.AddEvent(EventGenAIContentPrompt, trace.WithAttributes(
-				attribute.String(AttrInputValue, val),
-			))
-		}
-	}
+	_ = ctx.Session().State().Set(stateKeyStreamingOutput, nil)
+	setAgentInputContent(span, ctx.UserContent(), agentInputIdentity(ctx.Agent().Name(), ctx.Session().AppName(), ctx.Session().UserID(), ctx.Session().ID())...)
 
 	return nil, nil
 }
@@ -158,33 +154,19 @@ func (p *adkObservabilityPlugin) AfterRun(ctx agent.InvocationContext) {
 	log.Debug("AfterRun get a span from state", "span", span, "isRecording", span.IsRecording())
 
 	if span.IsRecording() {
-		// Capture final output if available
+		// Capture final output if available.
 		if cached, _ := ctx.Session().State().Get(stateKeyStreamingOutput); cached != nil {
 			if content, ok := cached.(*genai.Content); ok {
-				if val := serializeContentForTelemetry(content); val != "" {
-					span.SetAttributes(
-						attribute.String(AttrOutputValue, val),
-						attribute.String(AttrGenAIOutput, val),
-					)
-					span.AddEvent(EventGenAIChoice, trace.WithAttributes(
-						attribute.String(AttrGenAIChoice, val),
-					))
-					span.AddEvent(EventGenAIContentCompletion, trace.WithAttributes(
-						attribute.String(AttrOutputValue, val),
-					))
-				}
+				setAgentOutputContent(span, content)
 			}
 		}
+
 		// Capture accumulated token usage for the root invocation span
 		meta := p.getSpanMetadata(ctx.Session().State())
 
-		if meta.PromptTokens > 0 {
+		if meta.HasUsage {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageInputTokens, meta.PromptTokens))
-		}
-		if meta.CandidateTokens > 0 {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageOutputTokens, meta.CandidateTokens))
-		}
-		if meta.TotalTokens > 0 {
 			span.SetAttributes(attribute.Int64(AttrGenAIUsageTotalTokens, meta.TotalTokens))
 		}
 
@@ -240,6 +222,8 @@ func (p *adkObservabilityPlugin) BeforeAgent(ctx agent.Context) (*genai.Content,
 	log.Debug("BeforeAgent",
 		"InvocationID", ctx.InvocationID(), "SessionID", ctx.SessionID(), "UserID", ctx.UserID(), "AgentName", ctx.AgentName(), "AppName", ctx.AppName())
 	p.tryBridgeTraceMappingFromCallback(ctx, "BeforeAgent")
+	_ = ctx.State().Set(agentOutputStateKey(ctx), nil)
+	setAgentInputContent(trace.SpanFromContext(ctx), ctx.UserContent(), agentInputIdentity(ctx.AgentName(), ctx.AppName(), ctx.UserID(), ctx.SessionID())...)
 	return nil, nil
 }
 
@@ -264,6 +248,11 @@ func (p *adkObservabilityPlugin) tryBridgeTraceMappingFromCallback(ctx agent.Con
 func (p *adkObservabilityPlugin) AfterAgent(ctx agent.Context) (*genai.Content, error) {
 	log.Debug("AfterAgent",
 		"InvocationID", ctx.InvocationID(), "SessionID", ctx.SessionID(), "UserID", ctx.UserID(), "AgentName", ctx.AgentName(), "AppName", ctx.AppName())
+	if cached, _ := ctx.State().Get(agentOutputStateKey(ctx)); cached != nil {
+		if content, ok := cached.(*genai.Content); ok {
+			setAgentOutputContent(trace.SpanFromContext(ctx), content)
+		}
+	}
 	return nil, nil
 }
 
@@ -321,6 +310,7 @@ func (p *adkObservabilityPlugin) AfterModel(ctx agent.Context, resp *model.LLMRe
 	if resp.Content != nil {
 		if !resp.Partial {
 			_ = ctx.State().Set(stateKeyStreamingOutput, resp.Content)
+			_ = ctx.State().Set(agentOutputStateKey(ctx), resp.Content)
 		}
 
 		parentSC, _ := getInvocationSpanContextFromState(ctx.State())
@@ -367,6 +357,7 @@ func (p *adkObservabilityPlugin) recordFinalResponseMetrics(ctx agent.Context, m
 // This remains in plugin callbacks because invocation-level accumulation requires cross-callback state.
 func (p *adkObservabilityPlugin) accumulateLLMUsageAndRecordMetrics(ctx agent.Context, resp *model.LLMResponse, modelName string) {
 	meta := p.getSpanMetadata(ctx.State())
+	meta.HasUsage = true
 
 	currentPrompt := int64(resp.UsageMetadata.PromptTokenCount)
 	currentCandidate := int64(resp.UsageMetadata.CandidatesTokenCount)
@@ -397,9 +388,6 @@ func (p *adkObservabilityPlugin) accumulateLLMUsageAndRecordMetrics(ctx agent.Co
 }
 
 func mergeUsageTotals(prevPrompt, prevCandidate, prevTotal, currentPrompt, currentCandidate, currentTotal int64) (int64, int64, int64) {
-	if currentTotal == 0 && (currentPrompt > 0 || currentCandidate > 0) {
-		currentTotal = currentPrompt + currentCandidate
-	}
 
 	return prevPrompt + currentPrompt, prevCandidate + currentCandidate, prevTotal + currentTotal
 }
@@ -461,6 +449,8 @@ func getInvocationSpanContextFromState(state session.State) (trace.SpanContext, 
 
 const (
 	stateKeyInvocationSpan = "veadk.observability.invocation_span"
+	stateKeyEntryAgent     = "temp:veadk.observability.entry_agent"
+	stateKeyEntryBranch    = "temp:veadk.observability.entry_branch"
 
 	stateKeyMetadata        = "veadk.observability.metadata"
 	stateKeyStreamingOutput = "veadk.observability.streaming_output"
@@ -469,6 +459,7 @@ const (
 // spanMetadata groups various observational data points in a single structure
 // to keep the ADK State clean.
 type spanMetadata struct {
+	HasUsage            bool
 	StartTime           time.Time
 	PromptTokens        int64
 	CandidateTokens     int64
@@ -477,4 +468,10 @@ type spanMetadata struct {
 	PrevCandidateTokens int64
 	PrevTotalTokens     int64
 	ModelName           string
+}
+
+// Scope outputs by invocation and branch so concurrent sub-agents cannot
+// overwrite one another's final content. temp: keeps this out of persistence.
+func agentOutputStateKey(ctx agent.Context) string {
+	return "temp:veadk.observability.agent_output:" + ctx.InvocationID() + ":" + ctx.Branch() + ":" + ctx.AgentName()
 }

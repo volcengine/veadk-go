@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/volcengine/veadk-go/v2/log"
 	"go.opentelemetry.io/otel/attribute"
@@ -30,8 +29,6 @@ import (
 var (
 	// ADKAttributeKeyMap maps ADK-specific attributes to standard GenAI attributes.
 	ADKAttributeKeyMap = map[string]string{
-		ADKAttrLLMRequestName:   AttrInputValue,
-		ADKAttrLLMResponseName:  AttrOutputValue,
 		ADKAttrToolCallArgsName: AttrGenAIToolInput,
 		ADKAttrToolResponseName: AttrGenAIToolOutput,
 		ADKAttrInvocationID:     AttrGenAIInvocationID,
@@ -122,7 +119,7 @@ type toolSpanRawData struct {
 }
 
 func (p *translatedSpan) Attributes() []attribute.KeyValue {
-	attrs := p.ReadOnlySpan.Attributes()
+	attrs := filterContentAttributes(p.ReadOnlySpan.Attributes())
 	kind := classifyTranslatedSpanKind(p.ReadOnlySpan.Name())
 	existingKeys, raw := scanToolSpanRawData(attrs)
 
@@ -132,17 +129,33 @@ func (p *translatedSpan) Attributes() []attribute.KeyValue {
 
 	// If it's an LLM span and has request model but no response model, set response model to request model
 	if kind == translatedSpanLLM {
+		newAttrs = appendLLMProtocolAttributes(newAttrs, hasAttrFromList(p.ReadOnlySpan.Attributes(), requestContentRecorded), hasAttrFromList(p.ReadOnlySpan.Attributes(), responseContentRecorded))
+		if !hasAttrFromList(newAttrs, AttrGenAIRequestType) {
+			newAttrs = append(newAttrs, attribute.String(AttrGenAIRequestType, OperationNameChat))
+		}
 		reqModel := getStringAttrFromList(newAttrs, AttrGenAIRequestModel, "")
 		respModel := getStringAttrFromList(newAttrs, AttrGenAIResponseModel, "")
 		if reqModel != "" && respModel == "" {
 			newAttrs = append(newAttrs, attribute.String(AttrGenAIResponseModel, reqModel))
 		}
-		// Calculate total tokens if input and output tokens are present but total is missing
+		// ADK includes reasoning in output tokens; Python uses CandidatesTokenCount.
+		// Keep the native count for deriving total before projecting Python's output.
 		inputTokens := getIntAttrFromList(newAttrs, AttrGenAIUsageInputTokens, 0)
 		outputTokens := getIntAttrFromList(newAttrs, AttrGenAIUsageOutputTokens, 0)
 		hasTotal := hasAttrFromList(newAttrs, AttrGenAIUsageTotalTokens)
-		if inputTokens > 0 && outputTokens > 0 && !hasTotal {
+		if hasAttrFromList(newAttrs, AttrGenAIUsageInputTokens) && hasAttrFromList(newAttrs, AttrGenAIUsageOutputTokens) && !hasTotal {
 			newAttrs = append(newAttrs, attribute.Int64(AttrGenAIUsageTotalTokens, inputTokens+outputTokens))
+		}
+		reasoning := getIntAttrFromList(newAttrs, "gen_ai.usage.reasoning.output_tokens", 0)
+		if reasoning > 0 && outputTokens >= reasoning {
+			for i := range newAttrs {
+				if string(newAttrs[i].Key) == AttrGenAIUsageOutputTokens {
+					newAttrs[i] = attribute.Int64(AttrGenAIUsageOutputTokens, outputTokens-reasoning)
+				}
+			}
+		}
+		if !hasAttrFromList(newAttrs, AttrGenAIUsageCacheReadInputTokens) && hasAttrFromList(newAttrs, "gen_ai.usage.cache_read.input_tokens") {
+			newAttrs = append(newAttrs, attribute.Int64(AttrGenAIUsageCacheReadInputTokens, getIntAttrFromList(newAttrs, "gen_ai.usage.cache_read.input_tokens", 0)))
 		}
 	}
 
@@ -181,15 +194,33 @@ func (p *translatedSpan) appendToolReconstructedAttributes(kind translatedSpanKi
 	if raw.ToolArgs != "" && raw.ToolName != "" {
 		if inputAttrs := p.reconstructToolInput(raw.ToolName, raw.ToolDesc, raw.ToolArgs); inputAttrs != nil {
 			attrs = append(attrs, inputAttrs...)
+		} else {
+			attrs = append(attrs, unknownToolPayload(true)...)
 		}
 	}
 
 	if raw.ToolResponse != "" && raw.ToolCallID != "" {
 		if outputAttrs := p.reconstructToolOutput(raw.ToolName, raw.ToolCallID, raw.ToolResponse); outputAttrs != nil {
 			attrs = append(attrs, outputAttrs...)
+		} else {
+			attrs = append(attrs, unknownToolPayload(false)...)
 		}
 	}
 
+	return attrs
+}
+
+func unknownToolPayload(input bool) []attribute.KeyValue {
+	keys := []string{AttrGenAIToolOutput, AttrCozeloopOutput, AttrGenAIOutput, AttrOutputValue}
+	value := "<unknown_tool_output>"
+	if input {
+		keys = []string{AttrGenAIToolInput, AttrCozeloopInput, AttrGenAIInput, AttrInputValue}
+		value = "<unknown_tool_input>"
+	}
+	attrs := make([]attribute.KeyValue, 0, len(keys))
+	for _, key := range keys {
+		attrs = append(attrs, attribute.String(key, value))
+	}
 	return attrs
 }
 
@@ -289,78 +320,24 @@ func (p *translatedSpan) Name() string {
 
 func (p *translatedSpan) Events() []trace.Event {
 	baseEvents := p.ReadOnlySpan.Events()
+	if !captureSpanContent() {
+		out := make([]trace.Event, 0, len(baseEvents))
+		for _, event := range baseEvents {
+			if !isContentEvent(event.Name) {
+				out = append(out, event)
+			}
+		}
+		return out
+	}
 	if !p.isLLMSpan() {
 		return baseEvents
 	}
-	return appendLLMEventsFromAttributes(p.ReadOnlySpan.Attributes(), baseEvents, p.ReadOnlySpan.StartTime())
+	attrs := p.Attributes()
+	return appendLLMProtocolEvents(attrs, baseEvents, p.ReadOnlySpan.StartTime(), hasAttrFromList(p.ReadOnlySpan.Attributes(), requestContentRecorded), hasAttrFromList(p.ReadOnlySpan.Attributes(), responseContentRecorded))
 }
 
 func (p *translatedSpan) isLLMSpan() bool {
 	return classifyTranslatedSpanKind(p.ReadOnlySpan.Name()) == translatedSpanLLM
-}
-
-func appendLLMEventsFromAttributes(attrs []attribute.KeyValue, baseEvents []trace.Event, eventTime time.Time) []trace.Event {
-	hasEvent := map[string]bool{}
-	for _, ev := range baseEvents {
-		hasEvent[ev.Name] = true
-	}
-
-	inputVal := ""
-	outputVal := ""
-	for _, kv := range attrs {
-		key := string(kv.Key)
-		switch key {
-		case ADKAttrLLMRequestName, AttrInputValue:
-			if inputVal == "" {
-				inputVal = kv.Value.AsString()
-			}
-		case ADKAttrLLMResponseName, AttrOutputValue:
-			if outputVal == "" {
-				outputVal = kv.Value.AsString()
-			}
-		}
-	}
-
-	newEvents := make([]trace.Event, 0, 4)
-	if inputVal != "" {
-		if !hasEvent[EventGenAIUserMessage] {
-			newEvents = append(newEvents, trace.Event{
-				Name:       EventGenAIUserMessage,
-				Attributes: []attribute.KeyValue{attribute.String(AttrGenAIMessages, inputVal)},
-				Time:       eventTime,
-			})
-		}
-		if !hasEvent[EventGenAIContentPrompt] {
-			newEvents = append(newEvents, trace.Event{
-				Name:       EventGenAIContentPrompt,
-				Attributes: []attribute.KeyValue{attribute.String(AttrInputValue, inputVal)},
-				Time:       eventTime,
-			})
-		}
-	}
-
-	if outputVal != "" {
-		if !hasEvent[EventGenAIChoice] {
-			newEvents = append(newEvents, trace.Event{
-				Name:       EventGenAIChoice,
-				Attributes: []attribute.KeyValue{attribute.String(AttrGenAIChoice, outputVal)},
-				Time:       eventTime,
-			})
-		}
-		if !hasEvent[EventGenAIContentCompletion] {
-			newEvents = append(newEvents, trace.Event{
-				Name:       EventGenAIContentCompletion,
-				Attributes: []attribute.KeyValue{attribute.String(AttrOutputValue, outputVal)},
-				Time:       eventTime,
-			})
-		}
-	}
-
-	if len(newEvents) == 0 {
-		return baseEvents
-	}
-
-	return append(baseEvents, newEvents...)
 }
 
 func (p *translatedSpan) reconstructToolInput(toolName, toolDesc, toolArgs string) []attribute.KeyValue {
