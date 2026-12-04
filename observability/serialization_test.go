@@ -17,7 +17,7 @@ func TestAgentInputImageEvents(t *testing.T) {
 	t.Setenv(traceContentEnv, "")
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer tp.Shutdown(context.Background())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	_, span := tp.Tracer("test").Start(context.Background(), "invocation")
 	content := &genai.Content{Role: "user", Parts: []*genai.Part{
 		{Text: "hello"}, {FileData: &genai.FileData{FileURI: "https://example.com/cat.jpg", MIMEType: "image/jpeg", DisplayName: "cat.jpg"}},

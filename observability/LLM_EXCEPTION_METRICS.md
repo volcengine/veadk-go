@@ -106,3 +106,21 @@ VEADK_LIVE_ARK=1 go test ./observability -run TestLLMExceptionMetricsLiveArk -v
 
 Deployment/release has not been performed. A higher exception curve after
 upgrading can indicate corrected reporting rather than increased model faults.
+
+## CI follow-up for PR #117
+
+The initial PR run passed `unit-test` but failed `lint` on unchecked
+`TracerProvider.Shutdown` results. The log displayed three locations. A local run with the same lint version
+revealed further occurrences in `plugin_test.go` and `serialization_test.go`.
+All ten instances across four test files now use
+`t.Cleanup` with `require.NoError` and `context.Background()` so cleanup does not
+reuse the test context after cancellation. This changes test cleanup only.
+
+The earlier local lint used v2.15.0. The actual workflow's v6 action resolves
+`latest` to v1.64.8, as verified from run `47269551223`; its results must be checked
+separately from the v2 baseline findings. The affected packages passed shuffled
+race tests and lint of the full PR diff against `a2e4d65` reports zero issues.
+Full CI-equivalent validation passed again for this follow-up: tidy, readonly
+build, and all shuffled race tests, including the final test-cleanup changes.
+Full lint with the actual CI version, v1.64.8, now passes without findings.
+Remote CI status is reported separately after pushing.

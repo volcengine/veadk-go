@@ -55,7 +55,7 @@ func TestModelWrapperRecordsBeforeYieldWithoutChangingModel(t *testing.T) {
 	t.Setenv(traceContentEnv, "true")
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer tp.Shutdown(t.Context())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	ctx, span := tp.Tracer("test").Start(t.Context(), "call_llm")
 	req := &model.LLMRequest{Model: "rewritten", Contents: genai.Text("hello")}
 	base := &wrapperTestModel{generate: func(_ context.Context, got *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
@@ -105,7 +105,7 @@ func TestTraceModelCallBeforeADKSpanEnds(t *testing.T) {
 		t.Run(map[bool]string{false: "nonstream", true: "stream"}[streaming], func(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-			defer tp.Shutdown(t.Context())
+			t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 			ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content requested")
 			temperature, topP := float32(0), float32(0.8)
 			req := &model.LLMRequest{Model: "requested", Config: &genai.GenerateContentConfig{MaxOutputTokens: 128, Temperature: &temperature, TopP: &topP}}
@@ -154,7 +154,7 @@ func TestTraceModelCallModelAttribution(t *testing.T) {
 		t.Run(tc.want, func(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-			defer tp.Shutdown(t.Context())
+			t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 			ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content test")
 			response := &model.LLMResponse{CustomMetadata: map[string]any{"response_model": "server-resolved"}}
 			responses := func(yield func(*model.LLMResponse, error) bool) { yield(response, nil) }
@@ -186,7 +186,7 @@ func TestTraceModelCallUnknownAndZeroUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-			defer tp.Shutdown(t.Context())
+			t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 			ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content test")
 			responses := iter.Seq2[*model.LLMResponse, error](func(yield func(*model.LLMResponse, error) bool) { yield(tc.response, tc.err) })
 			for response, err := range TraceModelCall(ctx, nil, "test", "openai", false, responses) {
@@ -222,7 +222,7 @@ func TestRequestDeclarationsWithoutContentCapture(t *testing.T) {
 	t.Setenv(traceContentEnv, "false")
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer tp.Shutdown(t.Context())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content configured")
 	SetModelServerAddress(ctx, "https://model.example/api/v3")
 	zero := float32(0)
@@ -340,7 +340,7 @@ func TestAdapterModelTelemetry(t *testing.T) {
 					llm = WrapModel(llm, ModelTelemetryConfig{Provider: provider, ServerAddress: server.URL, RequestModel: llm.Name()})
 					recorder := tracetest.NewSpanRecorder()
 					tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-					defer tp.Shutdown(t.Context())
+					t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 					ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content requested")
 					for _, err := range llm.GenerateContent(ctx, &model.LLMRequest{Model: requestName, Contents: genai.Text("hello")}, stream) {
 						require.NoError(t, err)
