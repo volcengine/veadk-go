@@ -134,7 +134,7 @@ func TestSourceContentPreservesImagesAndStreamChoices(t *testing.T) {
 	t.Setenv(traceContentEnv, "")
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	defer tp.Shutdown(t.Context())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	ctx, span := tp.Tracer("test").Start(t.Context(), "generate_content model")
 	req := &model.LLMRequest{Model: "model", Contents: []*genai.Content{
 		genai.NewContentFromText("repeat", "user"), genai.NewContentFromText("repeat", "user"),
@@ -211,7 +211,7 @@ func TestPythonContractFixture(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &fixture))
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(NewVeADKSpanProcessor()), sdktrace.WithSpanProcessor(rec))
-	defer tp.Shutdown(t.Context())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	ctx, span := tp.Tracer("test").Start(context.WithValue(t.Context(), ContextKeyModelProvider, "ark"), "generate_content fixture-model")
 	SetModelServerAddress(ctx, "https://fixtures.example/api/v3")
 	zero, half := float32(0), float32(0.5)

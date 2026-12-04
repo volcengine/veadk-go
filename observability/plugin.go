@@ -57,15 +57,16 @@ func NewPlugin(opts ...Option) *plugin.Plugin {
 
 	// no need to check the error as it is always nil.
 	pluginInstance, _ := plugin.New(plugin.Config{
-		Name:                PluginName,
-		BeforeRunCallback:   p.BeforeRun,
-		AfterRunCallback:    p.AfterRun,
-		BeforeAgentCallback: p.BeforeAgent,
-		AfterAgentCallback:  p.AfterAgent,
-		BeforeModelCallback: p.BeforeModel,
-		AfterModelCallback:  p.AfterModel,
-		BeforeToolCallback:  p.BeforeTool,
-		AfterToolCallback:   p.AfterTool,
+		Name:                 PluginName,
+		BeforeRunCallback:    p.BeforeRun,
+		AfterRunCallback:     p.AfterRun,
+		BeforeAgentCallback:  p.BeforeAgent,
+		AfterAgentCallback:   p.AfterAgent,
+		BeforeModelCallback:  p.BeforeModel,
+		AfterModelCallback:   p.AfterModel,
+		OnModelErrorCallback: p.OnModelError,
+		BeforeToolCallback:   p.BeforeTool,
+		AfterToolCallback:    p.AfterTool,
 	})
 	return pluginInstance
 }
@@ -272,6 +273,22 @@ func (p *adkObservabilityPlugin) BeforeModel(ctx agent.Context, req *model.LLMRe
 	return nil, nil
 }
 
+// OnModelError observes the original model error before ADK runs fallback callbacks.
+// Returning nil, nil leaves error propagation and fallback behavior to ADK.
+func (p *adkObservabilityPlugin) OnModelError(ctx agent.Context, req *model.LLMRequest, err error) (*model.LLMResponse, error) {
+	if err != nil && p.isMetricsEnabled() {
+		metricAttrs := []attribute.KeyValue{
+			attribute.String(AttrGenAISystem, GetModelProvider(context.Context(ctx))),
+			attribute.String("gen_ai_response_model", req.Model),
+			attribute.String(MetricAttrGenAIOperationName, OperationNameChat),
+			attribute.String(MetricAttrGenAIOperationType, OperationTypeLLM),
+			attribute.String(MetricAttrErrorType, ErrorTypeError),
+		}
+		RecordExceptions(context.Context(ctx), 1, metricAttrs...)
+	}
+	return nil, nil
+}
+
 // AfterModel is called after the LLM returns.
 func (p *adkObservabilityPlugin) AfterModel(ctx agent.Context, resp *model.LLMResponse, err error) (*model.LLMResponse, error) {
 	log.Debug("AfterModel",
@@ -279,16 +296,6 @@ func (p *adkObservabilityPlugin) AfterModel(ctx agent.Context, resp *model.LLMRe
 	meta := p.getSpanMetadata(ctx.State())
 
 	if err != nil {
-		if p.isMetricsEnabled() {
-			metricAttrs := []attribute.KeyValue{
-				attribute.String(AttrGenAISystem, GetModelProvider(context.Context(ctx))),
-				attribute.String("gen_ai_response_model", meta.ModelName),
-				attribute.String(MetricAttrGenAIOperationName, OperationNameChat),
-				attribute.String(MetricAttrGenAIOperationType, OperationTypeLLM),
-				attribute.String(MetricAttrErrorType, ErrorTypeError),
-			}
-			RecordExceptions(context.Context(ctx), 1, metricAttrs...)
-		}
 		return nil, nil
 	}
 

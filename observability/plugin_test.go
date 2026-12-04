@@ -87,7 +87,7 @@ func TestAgentMetadataDoesNotOverwriteEntryProvider(t *testing.T) {
 	state := created.Session.State()
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(NewVeADKSpanProcessor()), sdktrace.WithSpanProcessor(recorder))
-	defer tp.Shutdown(t.Context())
+	t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
 	ctx, root := tp.Tracer("test").Start(t.Context(), "invocation")
 	require.NoError(t, state.Set(stateKeyInvocationSpan, root))
 	require.NoError(t, state.Set(stateKeyEntryAgent, "entry"))
