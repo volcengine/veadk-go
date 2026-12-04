@@ -222,6 +222,42 @@ This package automatically records standard GenAI metrics when **APMPlus** is co
 - `gen_ai.client.operation.duration`: Histogram for LLM operation latency.
 - `gen_ai.chat_completions.exceptions`: Counter for exceptions during chat completions.
 
+### LLM exception counting and plugin order
+
+`gen_ai.chat_completions.exceptions` counts each model invocation that returns
+an error to ADK, including a stream that emits content before failing and a
+failure recovered by a fallback. It counts exceptions, not Agent Run failures or
+a failure rate. Provider SDK retries that recover internally are not counted
+separately. `WithEnableMetrics(false)` disables recording as before; the metric
+name and existing labels are unchanged.
+
+VeADK app assembly places observability before business plugins and preserves
+business plugin order. If you configure a Runner or launcher plugin list yourself,
+put `observability.NewPlugin()` before any plugin that returns a fallback response
+or an error from `OnModelErrorCallback`: ADK stops at that plugin and will skip
+later observers. The observability callback only records the original error and
+returns `nil, nil`, preserving ADK error propagation and fallback behavior.
+
+Until a fixed version is deployed, sampled `call_llm` spans with `status=ERROR`
+can indicate collected LLM failures. Count spans, not traces; sampling makes this
+an incomplete count. AgentKit Run error metrics use a different denominator.
+An increase after upgrading may reflect corrected reporting rather than more
+model failures. This fix is validated against ADK Go v2.3.0; V1 backport behavior
+requires separate verification.
+
+Run the deterministic end-to-end regression through SDK app plugin assembly,
+ADK Runner, fixture models and an in-memory metric reader:
+
+```sh
+go test ./observability ./apps -run 'TestLLMExceptionMetricsRunner|TestAppendObservabilityOrder' -v
+```
+
+For an optional live ARK success/error smoke test, supply existing Role credentials
+and run `VEADK_LIVE_ARK=1 go test ./observability -run TestLLMExceptionMetricsLiveArk -v`.
+`VEADK_LIVE_ARK_MODEL` selects a model; the default is the SDK's default agent model.
+The test makes one success request and one request with a nonexistent model,
+uses bounded timeouts, and does not log credentials or provider error bodies.
+
 ### Streaming Metrics
 - `gen_ai.chat_completions.streaming_time_to_first_token`: Time to first token.
 - `gen_ai.chat_completions.streaming_time_to_generate`: Total generation time.

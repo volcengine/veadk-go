@@ -189,3 +189,32 @@ func main() {
     }
 }
 ```
+
+### LLM 异常统计与插件顺序
+
+`gen_ai.chat_completions.exceptions` 按进入 ADK 的模型调用返回错误计数，
+包括流式输出部分内容后报错，以及报错后兜底使 Run 成功的情况。它统计异常次数，
+不是 Agent Run 失败次数或失败率，不单独统计 provider SDK 内部重试。
+`WithEnableMetrics(false)` 仍关闭计数；指标名与现有标签保持不变。
+
+VeADK app 默认把观测插件放在业务插件之前，并保留业务插件之间的相对顺序。
+手动配置 Runner 或 launcher 插件列表时，必须把 `observability.NewPlugin()`
+放在会从 `OnModelErrorCallback` 返回兜底响应或错误的插件之前，否则 ADK 会提前
+结束回调链，后面的观测插件仍会漏计。观测回调只记录原始错误并返回 `nil, nil`，
+原始错误传播和兜底行为由 ADK 保持。
+
+部署修复前，可按 `call_llm` Span 的 `status=ERROR` 统计已采集的失败，
+应按 Span 而不是 Trace 计数；开启采样时无法得到完整总数。AgentKit Run 错误指标
+不是逐次 LLM 调用口径。升级后异常曲线上升可能来自漏报补齐。本次验证依赖
+ADK Go v2.3.0，V1 回补仍需单独验证。
+
+端到端回归经过 SDK app 插件装配、真实 ADK Runner、可控模型和内存指标读取器：
+
+```sh
+go test ./observability ./apps -run 'TestLLMExceptionMetricsRunner|TestAppendObservabilityOrder' -v
+```
+
+可选的真实 Ark 验证使用已有 Role 凭证，执行：
+`VEADK_LIVE_ARK=1 go test ./observability -run TestLLMExceptionMetricsLiveArk -v`。
+可通过 `VEADK_LIVE_ARK_MODEL` 指定模型，默认使用 SDK 的 Agent 模型。
+测试各调用一次成功模型和不存在的模型，使用有界超时，不输出凭证或 provider 错误正文。
