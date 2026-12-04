@@ -6,6 +6,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/adk/v2/agent"
 )
 
@@ -62,6 +63,12 @@ func (p *veadkSpanProcessor) Shutdown(context.Context) error { return nil }
 func (p *veadkSpanProcessor) ForceFlush(context.Context) error { return nil }
 
 func (p *veadkSpanProcessor) setCommonAttributes(ctx context.Context, span sdktrace.ReadWriteSpan) {
+	provider := FallbackModelProvider
+	if value, ok := ctx.Value(ContextKeyModelProvider).(string); ok && value != "" {
+		provider = value
+	} else if parent, ok := trace.SpanFromContext(ctx).(sdktrace.ReadOnlySpan); ok {
+		provider = getStringAttribute(parent.Attributes(), AttrGenAISystem, FallbackModelProvider)
+	}
 	sessionID := FallbackSessionID
 	userID := FallbackUserID
 	appName := FallbackAppName
@@ -108,7 +115,7 @@ func (p *veadkSpanProcessor) setCommonAttributes(ctx context.Context, span sdktr
 
 	span.SetAttributes(
 		attribute.String(AttrCozeloopReportSource, DefaultCozeLoopReportSource),
-		attribute.String(AttrGenAISystem, GetModelProvider(ctx)),
+		attribute.String(AttrGenAISystem, provider),
 		attribute.String(AttrGenAISystemVersion, Version),
 		attribute.String(AttrInstrumentation, Version),
 		attribute.String(AttrCozeloopCallType, GetCallType(ctx)),

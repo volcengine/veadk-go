@@ -28,7 +28,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/volcengine/veadk-go/v2/common"
+	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -141,6 +143,65 @@ func checkResponseID(t *testing.T, span tracetest.SpanStub, want string) {
 	got, exists := exportedResponseID(span)
 	if got != want || exists != (want != "") {
 		t.Errorf("span %q response ID = (%q, %v), want (%q, %v)", span.Name, got, exists, want, want != "")
+	}
+}
+
+// Response IDs belong to the model span even when streaming timing creates a
+// child request span. Both observations must survive the SDK decoder wrapper.
+func TestArkStreamingResponseIDWithTPOT(t *testing.T) {
+	t.Setenv("OTEL_SDK_DISABLED", "false")
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		require.NoError(t, provider.Shutdown(context.Background()))
+	})
+	for _, tc := range []struct{ name, header, body, want string }{
+		{"header-precedence", "header-provider-id", "body-provider-id", "header-provider-id"},
+		{"body-fallback", "", "body-provider-id", "body-provider-id"},
+		{"missing-id", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks := tpotNormalChunks()
+			chunks[0] = strings.Replace(chunks[0], "{", fmt.Sprintf(`{"id":%q,`, tc.body), 1)
+			llm, body := tpotSDKModel(t, tc.name, chunks, nil)
+			transport := llm.config.HTTPClient.Transport
+			llm.config.HTTPClient.Transport = responseIDTransport(func(req *http.Request) (*http.Response, error) {
+				resp, err := transport.RoundTrip(req)
+				if err == nil {
+					resp.Header.Set("x-request-id", tc.header)
+				}
+				return resp, err
+			})
+			ctx, span := provider.Tracer("response-id-test").Start(t.Context(), "generate_content "+tc.name)
+			req, err := llm.convertArkRequest(&adkmodel.LLMRequest{})
+			require.NoError(t, err)
+			var text strings.Builder
+			for resp, err := range llm.generateStreamWithClock(ctx, req, tpotClock()) {
+				require.NoError(t, err)
+				if resp.Partial {
+					text.WriteString(resp.Content.Parts[0].Text)
+				}
+			}
+			span.End()
+			require.Equal(t, "hello world", text.String())
+			require.Equal(t, int32(1), body.closes.Load())
+			spans := exporter.GetSpans()
+			require.Equal(t, []float64{0.01}, tpotSpanValues(spans)[tc.name])
+			var found bool
+			for _, exported := range spans {
+				if exported.SpanContext.SpanID() == span.SpanContext().SpanID() {
+					checkResponseID(t, exported, tc.want)
+					found = true
+				}
+				if exported.Name == "model_request" && exported.Parent.SpanID() == span.SpanContext().SpanID() {
+					checkResponseID(t, exported, "")
+				}
+			}
+			require.True(t, found, "model span must be exported")
+		})
 	}
 }
 
