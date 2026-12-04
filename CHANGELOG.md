@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+- 更新 [PR #114](https://github.com/volcengine/veadk-go/pull/114) 到当前 `main`，
+  解决 Ark 流式响应 ID 与 TPOT 统计的冲突；响应 ID 仍记录到原模型 span，
+  流式耗时仍记录到请求子 span，保留响应、重试和关闭语义。
+  影响 `model/`、观测集成测试和 Responses 测试的传递依赖；沿用主分支
+  Go 1.26.6 / ADK v2.3，不新增公共接口。将观测适配器集成测试移到外部测试包，
+  消除循环依赖；Ark 请求显式传递 provider，避免并发读取父 span 属性的竞争。
+  依赖一致性、readonly 构建、全量 shuffled race / coverage 测试、
+  `go vet ./...` 和全量 golangci-lint v1.64.8 均通过；Mockey 测试使用
+  `-gcflags='all=-N -l'`。组合回归见
+  [响应 ID 测试](model/response_id_test.go)、
+  [并发流式测试](model/streaming_tpot_test.go) 和
+  [适配器观测测试](observability/model_adapter_test.go)。
+  原需求关联 Python PR #1230；Gemini 原始 ID 传播和真实 Ark 服务关联验证
+  仍不在本次冲突修复范围，未发布部署。
+
 - 修复 LLM 异常指标漏报：在 `OnModelErrorCallback` 复用原计数器，移除
   `AfterModelCallback` 的异常计数；默认把观测插件放在业务插件之前，保留业务顺序、
   自定义观测选项和 Metrics 开关。影响 `observability/`、`apps/`，不新增接口、

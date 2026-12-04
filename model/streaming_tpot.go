@@ -274,6 +274,9 @@ func startStreamingRequestSpan(ctx context.Context, modelName string) (context.C
 	requestCtx := ctx
 	span := trace.SpanFromContext(context.Background())
 	safeStreamingTelemetry(func() {
+		// The provider is known for this Ark request. Passing it explicitly avoids
+		// reading a live parent span's mutable attributes from concurrent streams.
+		ctx = context.WithValue(ctx, observability.ContextKeyModelProvider, "ark")
 		requestCtx, span = otel.Tracer(observability.InstrumentationName).Start(ctx, "model_request",
 			trace.WithSpanKind(trace.SpanKindClient),
 			trace.WithAttributes(
