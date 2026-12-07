@@ -62,23 +62,19 @@ type RunConfig struct {
 	DisableObservability bool
 }
 
+// AppendObservability installs observability first so it observes model errors
+// before a business plugin can short-circuit the callback chain with a fallback.
+// Existing business plugins retain their relative order and configured
+// observability plugins retain their options.
 func (cfg *RunConfig) AppendObservability() {
-	if len(cfg.PluginConfig.Plugins) == 0 {
-		cfg.PluginConfig = runner.PluginConfig{
-			Plugins: []*plugin.Plugin{observability.NewPlugin()},
+	for i, p := range cfg.PluginConfig.Plugins {
+		if p.Name() == observability.PluginName {
+			copy(cfg.PluginConfig.Plugins[1:i+1], cfg.PluginConfig.Plugins[:i])
+			cfg.PluginConfig.Plugins[0] = p
+			return
 		}
-	} else {
-		observabilityPlugin := observability.NewPlugin()
-		for _, p := range cfg.PluginConfig.Plugins {
-			if p.Name() == observabilityPlugin.Name() {
-				log.Info("Plugin already configured")
-				return
-			}
-		}
-		cfg.PluginConfig.Plugins = append(cfg.PluginConfig.Plugins, observabilityPlugin)
-		log.Info("Plugin configured")
 	}
-
+	cfg.PluginConfig.Plugins = append([]*plugin.Plugin{observability.NewPlugin()}, cfg.PluginConfig.Plugins...)
 	cfg.TelemetryOptions = append(cfg.TelemetryOptions, observability.ADKTelemetryOptions()...)
 }
 

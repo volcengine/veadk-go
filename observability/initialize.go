@@ -105,6 +105,9 @@ func Shutdown(ctx context.Context) error {
 // initWithConfig automatically initializes the observability system based on the provided configuration.
 // It creates the appropriate exporter and calls RegisterExporter.
 func initWithConfig(ctx context.Context, cfg *configs.OpenTelemetryConfig) error {
+	if err := configureContentCapture(cfg); err != nil {
+		return err
+	}
 	if sdkDisabled() {
 		return ErrNoExporters
 	}
