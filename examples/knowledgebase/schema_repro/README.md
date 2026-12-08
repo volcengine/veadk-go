@@ -6,10 +6,10 @@
 
 ## 运行
 
-在仓库根目录，使用 Go 1.26.5：
+当前官方主分支要求 Go 1.26.6。请在仓库根目录运行：
 
 ```bash
-GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -schema-only
+GOTOOLCHAIN=go1.26.6 go run ./examples/knowledgebase/schema_repro -schema-only
 ```
 
 这条命令只构造真实 Agent 并输出它自动挂载的工具 Schema，不调用模型。修复后应看到根 `"type":"object"`，`query` 仍是必填字符串。
@@ -17,7 +17,7 @@ GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -schema-only
 真实模型调用复用 VeADK 的现有 `config.yaml` / 环境变量鉴权配置；没有 API key 时沿用 SDK 的 VeAuth 提供器。请在本机配置 `MODEL_AGENT_API_KEY`，不要将密钥写进示例、命令行参数或聊天记录。本次实际验证的 DS4.1 模型 ID 为 `deepseek-v4-1-flash-261017`：
 
 ```bash
-GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017
+GOTOOLCHAIN=go1.26.6 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017
 ```
 
 也可以通过 `MODEL_AGENT_NAME` 或 `config.yaml` 指定模型后，省略 `-model`。示例会输出最终采用的模型 ID；仓库默认模型 `deepseek-v4-flash-ga-260731` 不能当作已验证 DS4.1 的证据。
@@ -25,8 +25,8 @@ GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -model deepsee
 非流式调用和图片输入：
 
 ```bash
-GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017 -stream=false
-GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017 -image /path/to/receipt.png
+GOTOOLCHAIN=go1.26.6 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017 -stream=false
+GOTOOLCHAIN=go1.26.6 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017 -image /path/to/receipt.png
 ```
 
 图片用例仍询问测试知识库的制度，不检验真实票据内容识别质量。最多发送4次模型请求，Agent 运行超时为60秒；示例不启动模拟模型服务器。
@@ -71,7 +71,7 @@ ark: resolve API key: failed to fetch ARK API key after 1 attempt(s): list ARK A
 回归测试检查实际 ADK Declaration、真实本地知识库检索，以及缺少 query、错误类型、额外字段在检索前被拒绝。原代码根类型断言失败，修复后全部通过：
 
 ```bash
-GOTOOLCHAIN=go1.26.5 go test ./tool/builtin_tools -run '^TestLoadKnowledgeBaseTool' -count=1 -v
+GOTOOLCHAIN=go1.26.6 go test ./tool/builtin_tools -run '^TestLoadKnowledgeBaseTool' -count=1 -v
 ```
 
 另执行了本地严格 Schema 模拟服务的 Agent 全链路对照：纯文本/带图片 × 流式/非流式，原代码均在首请求被拒绝、检索0次；修复后均完成2次模型HTTP请求、1次知识库检索、1次工具调用和1次工具结果回传。该模拟验证不能替代真实 DS4.1 的模型选择、图片理解或服务端兼容验证。
@@ -83,7 +83,7 @@ GOTOOLCHAIN=go1.26.5 go test ./tool/builtin_tools -run '^TestLoadKnowledgeBaseTo
 
 ```bash
 volc-sts >/dev/null 2>&1 || exit $?
-GOTOOLCHAIN=go1.26.5 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017
+GOTOOLCHAIN=go1.26.6 go run ./examples/knowledgebase/schema_repro -model deepseek-v4-1-flash-261017
 ```
 
 同一个真实 Agent、同一问题、同一模型 ID 的执行结果：
@@ -127,9 +127,9 @@ PNG 是本地生成的256×256白色测试图片，只验证图片请求与知�
 
 两者均接受根 `type: object`，实际请求 `expense_knowledge` 的参数为 `query: 报销`，工具返回本地知识库制度，第二次模型请求生成引用25日的最终答案。本次验证覆盖这两个模型的真实流式纯文本知识库调用；未对它们执行图片输入、非流式调用或全部模型参数组合。
 
-## 仓库验证记录
+## 原基线的仓库验证记录（Go 1.26.5 / ADK 2.1）
 
-Go 1.26.5 下执行结果：
+原基线 Go 1.26.5 / ADK v2.1.0 下执行结果（保留历史，当前官方基线复验结果见下节）：
 
 - `go vet ./...`：退出0。
 - 知识库定向回归：原代码根类型断言失败；修复后全部通过。
@@ -139,7 +139,7 @@ Go 1.26.5 下执行结果：
 - 附加以下编译参数重跑完整验证入口仍退出1：知识库所在 `tool/builtin_tools` 测试包通过，但 `TestRunHandlesRepeatedSIGTERMInRealProcess`、`TestCancelCompleteRaceAlwaysLeavesATerminalTask`、`TestOTLPServerBlackbox` 失败。没有修改这些路径，也没有将全量验证表述为通过。
 
 ```bash
-GOFLAGS="'-gcflags=github.com/volcengine/veadk-go/v2/tool/builtin_tools=-N -l'" GOTOOLCHAIN=go1.26.5 ./tool/agent-verify
+GOFLAGS="'-gcflags=github.com/volcengine/veadk-go/v2/tool/builtin_tools=-N -l'" GOTOOLCHAIN=go1.26.6 ./tool/agent-verify
 ```
 
 关键失败输出：
@@ -155,4 +155,42 @@ TestCancelCompleteRaceAlwaysLeavesATerminalTask/6: cancel race error = failed to
 TestOTLPServerBlackbox/batch、shutdown: server did not become ready
 ```
 
-完整日志保存在本次执行机器的临时文件 `/tmp/veadk-knowledge-schema-verify.log` 和 `/tmp/veadk-knowledge-schema-verify-gcflags.log`。临时文件可能被系统清理。正式交付仍需要全量验证通过；本次未提交或发布。
+完整日志保存在本次执行机器的临时文件 `/tmp/veadk-knowledge-schema-verify.log` 和 `/tmp/veadk-knowledge-schema-verify-gcflags.log`。临时文件可能被系统清理。这些历史失败不代表同步官方主分支后的复验结果。未发布部署。
+
+
+## 同步官方 main 后的复验（Go 1.26.6 / ADK 2.3）
+
+为提交官方 PR，同步了官方主分支 `15b22ccd05e5e3f09f982a40cbde349a8da6294b`。
+唯一合并冲突位于 CHANGELOG 的双方新增记录，已保留官方原有条目并合并本次记录。
+没有自行修改官方依赖版本；当前要求 Go 1.26.6 / ADK v2.3.0。
+
+在这个基线上重新执行：
+
+- `go mod tidy -diff`、`go build -mod=readonly ./...`、`go vet ./...`：退出0。
+- 知识库定向回归：原官方指针实现通过临时 overlay 构造时仍生成 `[null, object]`，根类型断言失败；修复后所有知识库回归通过。
+- 与当前 CI 参数一致的全量 shuffled race / coverage 测试：退出0。Mockey 使用 `-gcflags='all=-N -l'`。
+- 本机 golangci-lint v2.15.0：`--new-from-rev upstream/main` 为0告警；其全量默认检查退出1，列出其他官方路径的35条告警（26条 errcheck、9条 staticcheck），未宣称全量 lint 通过。该版本与官方 CI 安装的 linter 版本分开报告。
+
+全量测试命令：
+
+```bash
+GOTOOLCHAIN=go1.26.6 go test -mod=readonly -v -race -count=1 -shuffle=on   -gcflags='all=-N -l' -coverprofile=coverage.out -covermode=atomic ./...
+```
+
+三个真实模型在当前新基线下重新调用；默认流式、同一报销问题：
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 原官方指针参数＋DS4.1纯文本 | 根 `[null, object]`，首请求400，工具调用0次，错误明确要求 object |
+| 修复后＋DS4.1纯文本 | 两次HTTP 200，工具调用/结果各1次，答案每月25日 |
+| 修复后＋DS4.1文本＋PNG | 两次HTTP 200，工具调用/结果各1次，答案每月25日 |
+| 修复后＋GLM 5.4纯文本 | 两次HTTP 200，工具调用/结果各1次，答案每月25日 |
+| 修复后＋Doubao Seed 2.1 Pro纯文本 | 两次HTTP 200，工具调用/结果各1次，答案每月25日 |
+
+模型 ID 分别为 `deepseek-v4-1-flash-261017`、`glm-5-4-261123`、
+`doubao-seed-2-1-pro-260915`。PNG 为同一256×256白色测试图片，复杂视觉理解和真实非流式仍未验证。
+
+当前复验日志保存在执行机器的 `/tmp/veadk-ds41-sync-targeted.log`、
+`/tmp/veadk-ds41-sync-full-tests.log`、`/tmp/veadk-ds41-sync-full-lint.log`；
+临时文件可能被系统清理。原基线失败保留为历史，不能用来替代当前验证结果；
+本地检查通过不等于已合并或已发布。
