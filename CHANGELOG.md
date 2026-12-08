@@ -4,6 +4,24 @@
 
 ## Unreleased
 
+- 修复知识库工具参数 Schema 的模型兼容问题：将 `LoadKnowledgeBaseTool`
+  内部 handler 入参从 `*QueryKnowledgeReq` 改为值类型，根 Schema 为 `object`，
+  保留工具名、必填 query、检索接口和返回结果；未修改通用 adapter 或新增依赖。
+  ADK v2.1 与当前 v2.3 的原指针参数均生成 `[null, object]`；原 Schema 被真实
+  DS4.1 首请求400拒绝，修复后可完成工具调用、知识库检索和最终回答。
+  新增 [真实 Agent 示例及验证记录](examples/knowledgebase/schema_repro/README.md) 和
+  [Schema、检索及参数校验回归](tool/builtin_tools/load_knowledge_base_tool_test.go)。
+  同步官方 main 的 Go 1.26.6 / ADK v2.3 后，依赖一致性、readonly 构建、
+  定向回归、全量 shuffled race / coverage 测试和 `go vet ./...` 均通过；
+  Mockey 使用 `-gcflags='all=-N -l'`。golangci-lint v2.15.0 的变更检查为0告警，
+  其全量默认检查仍有官方其他路径的35条既有告警，未宣称全量 lint 通过。
+  真实 `deepseek-v4-1-flash-261017` 的纯文本及文本＋PNG、
+  `glm-5-4-261123` 和 `doubao-seed-2-1-pro-260915` 的纯文本流式调用均完成
+  两次 HTTP 200、一次工具调用和结果回传，最终回答每月25日。
+  原 Go 1.26.5 基线的完整测试失败保留在示例记录中；当前复验范围独立记录。
+  PNG 为白色测试图片，复杂视觉理解、其他两模型的图片输入及真实非流式尚未验证。
+  不新增公共 API 或数据迁移；修复依据为上述实现和测试入口，未发布部署。
+
 - 更新 [PR #114](https://github.com/volcengine/veadk-go/pull/114) 到当前 `main`，
   解决 Ark 流式响应 ID 与 TPOT 统计的冲突；响应 ID 仍记录到原模型 span，
   流式耗时仍记录到请求子 span，保留响应、重试和关闭语义。

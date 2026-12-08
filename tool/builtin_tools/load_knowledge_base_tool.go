@@ -37,7 +37,8 @@ type KnowledgeBaseResult struct {
 // Returns:
 // A list of knowledge base results.
 func LoadKnowledgeBaseTool(knowledge *knowledgebase.KnowledgeBase) (tool.Tool, error) {
-	handler := func(ctx agent.Context, req *QueryKnowledgeReq) (KnowledgeBaseResult, error) {
+	// A value argument keeps the inferred tool schema's root type "object".
+	handler := func(ctx agent.Context, req QueryKnowledgeReq) (KnowledgeBaseResult, error) {
 		result, err := knowledge.Backend.Search(req.Query)
 		if err != nil {
 			return KnowledgeBaseResult{}, err
