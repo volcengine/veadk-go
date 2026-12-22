@@ -15,6 +15,7 @@
 package knowledgebase
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/volcengine/veadk-go/v2/knowledgebase/backend/viking_knowledge_backend"
 	_interface "github.com/volcengine/veadk-go/v2/knowledgebase/interface"
 	"github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
+	"github.com/volcengine/veadk-go/v2/observability"
 )
 
 var (
@@ -98,4 +100,23 @@ func NewKnowledgeBase(backend any, opts ...Option) (*KnowledgeBase, error) {
 		return nil, ErrInvalidKnowledgeBackend
 	}
 	return knowledge, nil
+}
+
+// Search preserves the caller's trace and cancellation for built-in backends.
+// Dispatch on concrete types so promoted methods never bypass a custom
+// backend's Search override.
+func (k *KnowledgeBase) Search(ctx context.Context, query string, opts ...map[string]any) (entries []ktypes.KnowledgeEntry, err error) {
+	switch b := k.Backend.(type) {
+	case *local_knowledge_backend.LocalKnowledgeBackend:
+		return b.SearchWithContext(ctx, query, opts...)
+	case *redis_knowledge_backend.RedisKnowledgeBackend:
+		return b.SearchWithContext(ctx, query, opts...)
+	case *opensearch_knowledge_backend.OpenSearchKnowledgeBackend:
+		return b.SearchWithContext(ctx, query, opts...)
+	case *viking_knowledge_backend.VikingKnowledgeBackend:
+		return b.SearchWithContext(ctx, query, opts...)
+	}
+	_, finish := observability.StartKnowledgeRetrieval(ctx, "custom", query, 0)
+	defer finish(&entries, &err)
+	return k.Backend.Search(query, opts...) //nolint:staticcheck // SA1019: Custom backends implement the original interface.
 }

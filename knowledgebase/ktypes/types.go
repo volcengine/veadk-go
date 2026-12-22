@@ -25,3 +25,16 @@ type KnowledgeEntry struct {
 	Content  string
 	Metadata []map[string]any
 }
+
+// MetadataValue looks up a field in either Go maps or Viking document metadata.
+func (e KnowledgeEntry) MetadataValue(key string) (any, bool) {
+	for _, m := range e.Metadata {
+		if v, ok := m[key]; ok {
+			return v, true
+		}
+		if m["field_name"] == key {
+			return m["field_value"], true
+		}
+	}
+	return nil, false
+}

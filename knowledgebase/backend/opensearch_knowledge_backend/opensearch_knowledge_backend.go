@@ -36,6 +36,7 @@ import (
 	"github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
 	"github.com/volcengine/veadk-go/v2/log"
 	"github.com/volcengine/veadk-go/v2/model"
+	"github.com/volcengine/veadk-go/v2/observability"
 )
 
 const (
@@ -180,22 +181,38 @@ func (o *OpenSearchKnowledgeBackend) AddFromDirectory(directory string, opts ...
 	return o.AddFromFiles(files, opts...)
 }
 
+// Search records retrieval telemetry with a background context.
+//
+// Deprecated: Use SearchWithContext to propagate the caller's trace and cancellation.
 func (o *OpenSearchKnowledgeBackend) Search(query string, opts ...map[string]any) ([]ktypes.KnowledgeEntry, error) {
-	if strings.TrimSpace(query) == "" {
-		return []ktypes.KnowledgeEntry{}, nil
-	}
+	return o.SearchWithContext(context.Background(), query, opts...)
+}
 
-	topK := extractIntOpt("topK", o.config.TopK, opts...)
+// SearchWithContext preserves the calling span and cancellation.
+func (o *OpenSearchKnowledgeBackend) SearchWithContext(ctx context.Context, query string, opts ...map[string]any) (entries []ktypes.KnowledgeEntry, err error) {
+	defaultTopK := 0
+	if o != nil && o.config != nil {
+		defaultTopK = o.config.TopK
+	}
+	topK := extractIntOpt("topK", defaultTopK, opts...)
 	topK = extractIntOpt("top_k", topK, opts...)
 	if topK <= 0 {
-		topK = o.config.TopK
+		topK = defaultTopK
+	}
+	ctx, finish := observability.StartKnowledgeRetrieval(ctx, ktypes.OpensearchBackend, query, topK)
+	defer finish(&entries, &err)
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(query) == "" {
+		return []ktypes.KnowledgeEntry{}, nil
 	}
 
 	if err := validateIndexName(o.config.Index); err != nil {
 		return nil, err
 	}
 
-	ctx := context.Background()
 	resp, err := o.embedder.EmbedTexts(ctx, &model.EmbeddingRequest{Texts: []string{query}})
 	if err != nil {
 		return nil, fmt.Errorf("%w: embed query: %w", ErrOpenSearchKnowledgeBackend, err)

@@ -17,12 +17,16 @@ package redis_knowledge_backend
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bytedance/mockey"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/volcengine/veadk-go/v2/model"
 )
 
@@ -130,6 +134,75 @@ func TestRedisKnowledgeBackend_Search(t *testing.T) {
 		assert.Contains(t, searchArgs, "RETURN")
 		assert.Contains(t, searchArgs, "content")
 		assert.Contains(t, searchArgs, "score")
+	})
+}
+
+func TestRedisKnowledgeBackend_SearchDeadlineInFlight(t *testing.T) {
+	backend, err := NewRedisKnowledgeBackend(&Config{EmbeddingAPIKey: "test", EmbeddingDim: 3})
+	require.NoError(t, err)
+	r := backend.(*RedisKnowledgeBackend)
+	r.embedder = &mockRedisEmbedder{}
+
+	// Exercise the backend's own timeouts with a real go-redis client over a pipe.
+	client, server := net.Pipe()
+	defer func() { _ = server.Close() }()
+	opts := *r.client.Options()
+	require.NoError(t, r.client.Close())
+	opts.Protocol = 2
+	opts.MaxRetries = -1 // Avoid a retry backoff hiding the socket deadline.
+	opts.DisableIdentity = true
+	opts.Dialer = func(context.Context, string, string) (net.Conn, error) { return client, nil }
+	r.client = redis.NewClient(&opts)
+	defer func() { _ = r.client.Close() }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 350*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	var hits int
+	go func() {
+		defer close(done)
+		entries, searchErr := r.SearchWithContext(ctx, "agent")
+		hits, err = len(entries), searchErr
+	}()
+
+	require.NoError(t, server.SetDeadline(time.Now().Add(3*time.Second)))
+	buf := make([]byte, 1024)
+	n, readErr := server.Read(buf)
+	require.NoError(t, readErr)
+	require.Contains(t, string(buf[:n]), "hello")
+	_, writeErr := io.WriteString(server, "*0\r\n")
+	require.NoError(t, writeErr)
+	n, readErr = server.Read(buf)
+	require.NoError(t, readErr)
+	require.Contains(t, string(buf[:n]), "FT.SEARCH")
+	require.NoError(t, ctx.Err())
+	<-ctx.Done()
+
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		// Unblock a client ignoring the deadline with a valid, late search result.
+		_, _ = io.WriteString(server, "*3\r\n:1\r\n+doc:1\r\n*2\r\n+content\r\n+late\r\n")
+		<-done
+		t.Error("search was still waiting for Redis after the caller deadline")
+	}
+	assert.Zero(t, hits)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorIs(t, err, ErrRedisKnowledgeBackend)
+}
+
+func TestRedisKnowledgeBackend_DiscardSearchAfterCancel(t *testing.T) {
+	mockey.PatchConvey("cancel while waiting for search", t, func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		mockey.Mock((*RedisKnowledgeBackend).do).To(func(context.Context, ...any) *redis.Cmd {
+			cancel()
+			return redisCmd([]any{int64(1), "doc:1", []any{"content", "late"}}, nil)
+		}).Build()
+
+		entries, err := newTestRedisBackend().SearchWithContext(ctx, "agent")
+		assert.Empty(t, entries)
+		assert.ErrorIs(t, err, context.Canceled)
 	})
 }
 

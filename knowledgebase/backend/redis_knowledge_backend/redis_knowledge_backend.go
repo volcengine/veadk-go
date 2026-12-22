@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -33,6 +34,7 @@ import (
 	"github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
 	"github.com/volcengine/veadk-go/v2/log"
 	"github.com/volcengine/veadk-go/v2/model"
+	"github.com/volcengine/veadk-go/v2/observability"
 )
 
 const (
@@ -95,10 +97,11 @@ func NewRedisKnowledgeBackend(cfg *Config) (_interface.KnowledgeBackend, error) 
 	}
 
 	client := redis.NewClient(&redis.Options{
-		Addr:     fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
-		Username: cfg.Username,
-		Password: cfg.Password,
-		DB:       cfg.DB,
+		Addr:                  fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Username:              cfg.Username,
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		ContextTimeoutEnabled: true,
 	})
 
 	return &RedisKnowledgeBackend{
@@ -165,22 +168,39 @@ func (r *RedisKnowledgeBackend) AddFromDirectory(directory string, opts ...map[s
 	return r.AddFromFiles(files, opts...)
 }
 
+// Search records retrieval telemetry with a background context.
+//
+// Deprecated: Use SearchWithContext to propagate the caller's trace and cancellation.
 func (r *RedisKnowledgeBackend) Search(query string, opts ...map[string]any) ([]ktypes.KnowledgeEntry, error) {
-	if strings.TrimSpace(query) == "" {
-		return []ktypes.KnowledgeEntry{}, nil
-	}
+	return r.SearchWithContext(context.Background(), query, opts...)
+}
 
-	topK := extractIntOpt("topK", r.config.TopK, opts...)
+// SearchWithContext preserves the calling span and cancellation.
+func (r *RedisKnowledgeBackend) SearchWithContext(ctx context.Context, query string, opts ...map[string]any) (entries []ktypes.KnowledgeEntry, err error) {
+	defaultTopK := 0
+	if r != nil && r.config != nil {
+		defaultTopK = r.config.TopK
+	}
+	topK := extractIntOpt("topK", defaultTopK, opts...)
 	topK = extractIntOpt("top_k", topK, opts...)
 	if topK <= 0 {
-		topK = r.config.TopK
+		topK = defaultTopK
+	}
+	ctx, finish := observability.StartKnowledgeRetrieval(ctx, ktypes.RedisBackend, query, topK)
+	defer finish(&entries, &err)
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if strings.TrimSpace(query) == "" {
+		return []ktypes.KnowledgeEntry{}, nil
 	}
 
 	if err := validateIndexName(r.config.Index); err != nil {
 		return nil, err
 	}
 
-	ctx := context.Background()
 	resp, err := r.embedder.EmbedTexts(ctx, &model.EmbeddingRequest{Texts: []string{query}})
 	if err != nil {
 		return nil, fmt.Errorf("%w: embed query: %w", ErrRedisKnowledgeBackend, err)
@@ -192,6 +212,9 @@ func (r *RedisKnowledgeBackend) Search(query string, opts ...map[string]any) ([]
 		return nil, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	queryVector := float32SliceToBytes(resp.Embeddings[0])
 	cmd := r.do(ctx,
 		"FT.SEARCH", r.config.Index,
@@ -201,6 +224,9 @@ func (r *RedisKnowledgeBackend) Search(query string, opts ...map[string]any) ([]
 		"RETURN", "2", "content", "score",
 		"DIALECT", "2",
 	)
+	if err := searchContextError(ctx); err != nil {
+		return nil, fmt.Errorf("%w: search redis: %w", ErrRedisKnowledgeBackend, err)
+	}
 	if err := cmd.Err(); err != nil {
 		if isRedisIndexMissing(err) {
 			return []ktypes.KnowledgeEntry{}, nil
@@ -213,7 +239,23 @@ func (r *RedisKnowledgeBackend) Search(query string, opts ...map[string]any) ([]
 		return nil, fmt.Errorf("%w: parse redis search results: %w", ErrRedisKnowledgeBackend, err)
 	}
 
-	return parseRedisSearchResults(results), nil
+	entries = parseRedisSearchResults(results)
+	if err := searchContextError(ctx); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// The socket deadline can fire just before the context timer updates Err.
+// Only attribute a timeout to the caller once its own deadline has passed.
+func searchContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (r *RedisKnowledgeBackend) addEntries(ctx context.Context, contents []string) error {

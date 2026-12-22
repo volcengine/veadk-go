@@ -52,9 +52,83 @@ VeADK Go 实现了以下 Span 属性类别，详见 [Python ADK Span 属性文�
 - `gen_ai.tool.input` / `cozeloop.input` / `gen_ai.input` - 工具输入
 - `gen_ai.tool.output` / `cozeloop.output` / `gen_ai.output` - 工具输出
 
+`execute_tool` 优先使用非空的 `ContextKeyModelProvider`。未设置或值为空时，
+工具继承直接父级 SDK Span 的 `gen_ai.system`，即使父级已经结束。
+两者都没有提供值时，工具使用 `<unknown_model_provider>`。
+`gen_ai.client.operation.duration` 和 `apmplus_span_latency` 都按工具 Span 上的提供方分组。
+
 ### Workflow Span 属性
 - `gen_ai.span.kind` - "workflow"
 - `gen_ai.operation.name` - "invocation"
+
+## 知识库检索
+
+| 观测范围 | Span | 耗时直方图（秒） |
+| --- | --- | --- |
+| 一次完整检索，包含客户端耗时 | `retrieval`（INTERNAL） | `gen_ai.retrieval.duration` |
+| 一次 Viking 搜索请求 | `knowledge_search_knowledge`（CLIENT） | `knowledge.client.operation.duration` |
+
+使用 `kb.Search(ctx, query, opts...)` 将检索挂到调用方的 Span 下。
+`LoadKnowledgeBaseTool` 已使用该入口。本地、Redis、OpenSearch 和 Viking
+后端的具体类型也提供 `SearchWithContext`。本地检索会在扫描前、评分期间和排序前后检查取消状态。
+Redis 的网络读写遵循调用方的截止时间，并丢弃迟到的结果。如果只取消而未设置截止时间，可能仍需等待网络读写结束。
+使用 `context.WithTimeout` 等方式派生上下文时，可从上下文中的值或当前父 Span 继承调用方标识。
+
+Viking 客户端 Span 启动时会逐字段检查直接父级 VeADK `retrieval` Span 上的调用方标识。
+与检索启动时相比，可见值有变化的字段优先采用新值，包括 `anon` 等匿名值。
+请同时更新同一字段的所有别名（例如 `gen_ai.user.id` 和 `user.id`）。
+字段未变化或父 Span 被采样器丢弃时，客户端沿用检索启动时的已知值，
+缺失字段从调用方的 ADK 上下文或上下文键中补齐。
+
+请在启动客户端或结束检索前完成改写。可以在 VeADK 处理器之后注册同步 `OnStart`
+处理器来改写身份。VeADK 会协调子调用启动与检索或 Viking 客户端 Span 的收尾，
+包括把同一个尚未结束的 Span 挂到其他上下文的情况。将仍在记录的检索 Span 挂到新上下文时，
+已清空的身份字段仍保留空字符串，缺失的字段可以回退到调用方身份。
+请传递原方法返回的上下文，以便在检索结束后保留 Viking 调用方信息和最终身份快照。
+仅将已结束的 Span 挂到新上下文无法恢复该快照。外部代码若并发访问
+尚未结束的 Span 属性，需要自行同步。
+
+如果 SDK 截断后新旧值显示相同，客户端无法仅凭 Span 属性识别这次改写。
+后续改写也不会追溯更新已启动的客户端 Span。为保护调用方身份，请在导出时统一脱敏
+`retrieval` 和 `knowledge_search_knowledge` 两层 Span 上的全部身份字段及其别名。
+
+`kb.Backend.Search(query, opts...)` 已标记为弃用，仍可调用。内置后端仍会记录检索遥测，
+Viking 请求也会记录客户端遥测。旧方法会另起一条链路，无法继承调用方的取消信号。
+自定义后端仍需实现原有的 `Search` 方法。通过 `kb.Search` 调用时会记录一次 `custom` 检索。
+如果包装器又调用内置后端不带上下文的 `Search`，内层会另起一条链路，并按内置后端再记一次耗时。
+只需要一次观测时，请直接把内置后端传给 `NewKnowledgeBase`。保留包装器时，可按
+`veadk.knowledge.backend` 筛选后统计。
+
+成功时记录 `veadk.retrieval.result_count`，包括零命中。失败时记录 `error.type`，省略命中数和预览。
+Viking 保持 `Metadata` 的 `[]map[string]any` 类型，根据 `point_id` 和原始分数补入缺失的 `id` 和
+`score`，包括零分。已有的同名键和 Viking `field_name` 条目优先。如果原列表全部由
+`field_name` 和 `field_value` 键值对组成，补充字段也沿用该格式。无效的文档 ID 不会补入。
+
+Viking 客户端的 `SearchKnowledgeWithContext` 遇到 JSON `null`、尾随垃圾或第二个根值等异常响应时会返回错误，允许尾随空白。
+读取数据前仍需检查业务码。原有 `SearchKnowledge` 的返回行为保持不变。
+对原始命中过滤或排序后，`Score(i)` 返回当前位置命中的原始分数，包括显式零分。
+分数缺失时返回 `(0, false)`。
+
+下文的 Span 正文开关控制两层预览，默认关闭。开启后，`gen_ai.retrieval.query.text` 最多保留 1,024 个字符，
+`gen_ai.retrieval.documents` 为 JSON 字符串，最多包含 20 条命中，正文合计最多 1,024 个字符。
+预览会省略超过 256 个字符的标识符和超过 256 字节的 `json.Number` 分数，返回的元数据不受影响。
+`veadk.knowledge.viking.request` 和 `veadk.knowledge.viking.response`
+记录有长度限制的 JSON 摘要。
+
+### 保护 Viking 集合名
+
+请使用不含敏感信息的集合名。关闭预览后，客户端 Span 和直方图仍包含集合名（`gen_ai.knowledge.collection`）。
+仅配置 `ResourceID` 时，集合名使用 `<unknown_collection>`，不会导出原始资源 ID。
+
+如需隐藏集合名，请在导出前完成以下三步。
+
+1. 在所有匹配 `knowledge.client.operation.duration` 的指标视图（View）中过滤掉 `gen_ai.knowledge.collection`。
+   VeADK 初始化指标时可能替换全局 `MeterProvider`，请确保这些视图配置在初始化后检索实际使用的提供方上。
+2. 为每个相关的 `MeterProvider` 禁用 exemplar。创建前设置 `OTEL_METRICS_EXEMPLAR_FILTER=always_off`，
+   或在创建时传入 `sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter)`。
+   Go SDK 默认可能在已采样 Span 对应的 exemplar 的 `FilteredAttributes` 中保留 View 过滤掉的属性。
+   使用 `always_on` 时，即使 Span 未被采样也可能保留。
+3. 单独移除或脱敏 `knowledge_search_knowledge` Span 上的集合名属性。指标设置不会影响 Span 属性。
 
 ## 配置
 

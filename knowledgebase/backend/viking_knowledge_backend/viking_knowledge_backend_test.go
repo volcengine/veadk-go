@@ -95,35 +95,35 @@ func TestVikingKnowledgeBackend_Search(t *testing.T) {
 	}
 	mockey.PatchConvey("TestVikingKnowledgeBackend_Search", t, func() {
 		mockey.PatchConvey("search error", func() {
-			mockey.Mock((*viking_knowledge.Client).SearchKnowledge).Return(nil, assert.AnError).Build()
+			mockey.Mock((*viking_knowledge.Client).SearchKnowledgeWithContext).Return(nil, assert.AnError).Build()
 			entries, err := v.Search("q")
 			assert.Nil(t, entries)
 			assert.NotNil(t, err)
 		})
 
 		mockey.PatchConvey("bad code", func() {
-			mockey.Mock((*viking_knowledge.Client).SearchKnowledge).Return(&viking_knowledge.CollectionSearchKnowledgeResponse{Code: 1, Message: "bad"}, nil).Build()
+			mockey.Mock((*viking_knowledge.Client).SearchKnowledgeWithContext).Return(&viking_knowledge.SearchResult{CollectionSearchKnowledgeResponse: &viking_knowledge.CollectionSearchKnowledgeResponse{Code: 1, Message: "bad"}}, nil).Build()
 			entries, err := v.Search("q")
 			assert.Nil(t, entries)
 			assert.NotNil(t, err)
 		})
 
 		mockey.PatchConvey("doc meta invalid", func() {
-			mockey.Mock((*viking_knowledge.Client).SearchKnowledge).Return(&viking_knowledge.CollectionSearchKnowledgeResponse{
+			mockey.Mock((*viking_knowledge.Client).SearchKnowledgeWithContext).Return(&viking_knowledge.SearchResult{CollectionSearchKnowledgeResponse: &viking_knowledge.CollectionSearchKnowledgeResponse{
 				Code: ve_viking.VikingKnowledgeBaseSuccessCode,
 				Data: &viking_knowledge.CollectionSearchKnowledgeResponseData{
 					ResultList: []*viking_knowledge.CollectionSearchResponseItem{
 						{Content: "c1", DocInfo: viking_knowledge.CollectionSearchResponseItemDocInfo{DocMeta: "{"}},
 					},
 				},
-			}, nil).Build()
+			}}, nil).Build()
 			entries, err := v.Search("q")
 			assert.Nil(t, entries)
 			assert.NotNil(t, err)
 		})
 
 		mockey.PatchConvey("success", func() {
-			mockey.Mock((*viking_knowledge.Client).SearchKnowledge).Return(&viking_knowledge.CollectionSearchKnowledgeResponse{
+			mockey.Mock((*viking_knowledge.Client).SearchKnowledgeWithContext).Return(&viking_knowledge.SearchResult{CollectionSearchKnowledgeResponse: &viking_knowledge.CollectionSearchKnowledgeResponse{
 				Code: ve_viking.VikingKnowledgeBaseSuccessCode,
 				Data: &viking_knowledge.CollectionSearchKnowledgeResponseData{
 					ResultList: []*viking_knowledge.CollectionSearchResponseItem{
@@ -131,7 +131,7 @@ func TestVikingKnowledgeBackend_Search(t *testing.T) {
 						{Content: "c2", DocInfo: viking_knowledge.CollectionSearchResponseItemDocInfo{DocMeta: ""}},
 					},
 				},
-			}, nil).Build()
+			}}, nil).Build()
 			entries, err := v.Search("q")
 			assert.Nil(t, err)
 			assert.Equal(t, 2, len(entries))

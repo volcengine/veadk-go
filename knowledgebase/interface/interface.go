@@ -18,7 +18,13 @@ import "github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
 
 type KnowledgeBackend interface {
 	Index() string
+
+	// Search runs a query without the caller's context. Custom backends must still implement it.
+	//
+	// Deprecated: Call KnowledgeBase.Search(ctx, query, opts...) to keep the caller's
+	// trace and pass cancellation to built-in backends.
 	Search(query string, opts ...map[string]any) ([]ktypes.KnowledgeEntry, error)
+
 	AddFromText(text []string, opts ...map[string]any) error
 	AddFromFiles(files []string, opts ...map[string]any) error
 	AddFromDirectory(directory string, opts ...map[string]any) error

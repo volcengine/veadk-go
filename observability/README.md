@@ -52,9 +52,108 @@ VeADK Go implements the following span attribute categories as documented in [Py
 - `gen_ai.tool.input` / `cozeloop.input` / `gen_ai.input` - Tool input
 - `gen_ai.tool.output` / `cozeloop.output` / `gen_ai.output` - Tool output
 
+For `execute_tool`, a non-empty `ContextKeyModelProvider` takes precedence.
+Otherwise the tool inherits `gen_ai.system` from its direct SDK parent, even
+after the parent ends. If neither supplies a value, the tool uses
+`<unknown_model_provider>`. Both `gen_ai.client.operation.duration` and
+`apmplus_span_latency` group by the provider on the tool span.
+
 ### Workflow Span Attributes
 - `gen_ai.span.kind` - "workflow"
 - `gen_ai.operation.name` - "invocation"
+
+## Knowledge base retrieval
+
+| What is measured | Span | Duration histogram (seconds) |
+| --- | --- | --- |
+| One logical search, including any client time | `retrieval` (INTERNAL) | `gen_ai.retrieval.duration` |
+| One Viking search request | `knowledge_search_knowledge` (CLIENT) | `knowledge.client.operation.duration` |
+
+Use `kb.Search(ctx, query, opts...)` to link the retrieval to the calling span.
+`LoadKnowledgeBaseTool` already uses this path. Local, Redis, OpenSearch and
+Viking also provide `SearchWithContext` on their concrete backend types.
+Local searches check cancellation before scanning, during scoring and around
+sorting. Redis applies the caller deadline to socket I/O and discards late
+results. Cancellation without a deadline may still wait for I/O to finish.
+Derived contexts such as `context.WithTimeout` keep caller identifiers
+when those values are available on the context or its active parent span.
+
+When a Viking client span starts, it checks each identity field on its direct
+VeADK `retrieval` parent. A visible change since retrieval started takes
+precedence, including a value such as `anon`. Update all aliases together
+(for example, `gen_ai.user.id` and `user.id`). For unchanged fields or a
+dropped parent, the client keeps known values from retrieval start and fills
+missing fields from the calling ADK context or context keys.
+
+Finish edits before starting clients or ending the retrieval. A synchronous
+`OnStart` processor registered after the VeADK processor can make these edits.
+VeADK coordinates child starts with the end of a retrieval or Viking client
+span, including when the same live span is attached to another context.
+When you reattach a recording retrieval span, an empty identity string
+still suppresses fallback to the caller's identity. A missing field can
+still inherit a value. Pass the returned context to preserve the Viking
+caller information and final identity snapshot after the retrieval ends.
+Attaching only an already ended span to a new context does not recover
+that snapshot. External code that accesses live
+span attributes concurrently must provide its own synchronization.
+
+SDK truncation can make the old and new values look identical. The client
+cannot detect that change from span attributes. Later edits cannot update
+client spans that have already started. To protect caller identities, redact
+all aliases on both `retrieval` and `knowledge_search_knowledge` spans in
+your export pipeline.
+
+The deprecated `kb.Backend.Search(query, opts...)` remains available. Built-in
+backends still record retrieval telemetry, including the client operation for
+a Viking request. The old method starts a new trace and cannot inherit caller
+cancellation. Custom backends still implement the original `Search` method.
+Calling them through `kb.Search` records a `custom` retrieval. If a wrapper
+delegates to a built-in backend's context-free `Search`, the inner search
+starts its own trace and records a second duration under its own backend.
+Pass the built-in backend directly to `NewKnowledgeBase` for one observation,
+or filter by `veadk.knowledge.backend` when counting wrapped searches.
+
+A successful search records `veadk.retrieval.result_count`, including zero.
+Failures use `error.type` and omit the count and previews. Viking preserves
+`Metadata` as `[]map[string]any`. It appends missing `id` and `score` values from
+`point_id` and the original score, including zero. Existing keys and Viking
+`field_name` entries take precedence. A list of `field_name` and `field_value`
+pairs receives new fields in the same format. Invalid point IDs are omitted.
+
+The Viking client's `SearchKnowledgeWithContext` returns an error for malformed
+success responses such as JSON `null`, trailing garbage or a second root value.
+Trailing whitespace is accepted. Check the business code before reading
+the data. The original `SearchKnowledge` keeps its return behavior. After
+filtering or reordering original hits, `Score(i)` reports the server score for
+the current hit, including an explicit zero. A missing score returns `(0, false)`.
+
+The span content settings below apply to both layers. Previews are off by
+default. When enabled, `gen_ai.retrieval.query.text` holds up to 1,024 characters
+and `gen_ai.retrieval.documents` is a JSON string with up to 20 hits sharing
+1,024 characters of text. Identifiers longer than 256 characters are omitted.
+The preview omits `json.Number` scores longer than 256 bytes. Returned metadata stays intact.
+`veadk.knowledge.viking.request` and `veadk.knowledge.viking.response` contain
+bounded JSON summaries.
+
+### Protecting Viking collection names
+
+Use non-sensitive collection names. The client span and histogram both include
+`gen_ai.knowledge.collection` even with previews off. A client configured with
+only `ResourceID` uses `<unknown_collection>` to keep the resource ID private.
+
+If you must hide the name, apply all three steps before export.
+
+1. Exclude `gen_ai.knowledge.collection` from every metric View matching
+   `knowledge.client.operation.duration`. Configure these Views on the
+   `MeterProvider` that searches use after initialization. VeADK can replace
+   the global provider when it initializes metrics.
+2. Disable exemplars on each affected `MeterProvider`. Set
+   `OTEL_METRICS_EXEMPLAR_FILTER=always_off` before creating the provider or use
+   `sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter)`. The Go SDK can retain
+   attributes removed by a View in exemplar `FilteredAttributes` for sampled
+   spans by default, or even for unsampled spans with `always_on`.
+3. Separately remove or redact the attribute on `knowledge_search_knowledge`
+   spans. Metric settings do not affect span attributes.
 
 ## Configuration
 

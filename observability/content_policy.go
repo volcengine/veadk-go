@@ -46,6 +46,10 @@ func captureSpanContent() bool {
 }
 
 func isContentAttribute(key string) bool {
+	switch key {
+	case retrievalQuery, retrievalDocuments, vikingRequest, vikingResponse:
+		return true
+	}
 	return key == AttrGenAIInput || key == AttrGenAIOutput || key == AttrGenAIInputMessages || key == AttrGenAIOutputMessages || key == "gen_ai.system_instructions" || key == AttrGenAIToolInput || key == AttrGenAIToolOutput || key == AttrCozeloopInput || key == AttrCozeloopOutput || key == AttrInputValue || key == AttrOutputValue || key == ADKAttrToolCallArgsName || key == ADKAttrToolResponseName || key == AttrGenAIPrompt || key == AttrGenAICompletion || key == AttrGenAIMessages || key == AttrGenAIChoice || strings.HasPrefix(key, "gen_ai.prompt.") || strings.HasPrefix(key, "gen_ai.completion.")
 }
 func filterContentAttributes(attrs []attribute.KeyValue) []attribute.KeyValue {

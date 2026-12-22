@@ -15,6 +15,7 @@
 package viking_knowledge_backend
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,9 +26,11 @@ import (
 	"github.com/volcengine/veadk-go/v2/integrations/ve_tos"
 	"github.com/volcengine/veadk-go/v2/integrations/ve_viking"
 	"github.com/volcengine/veadk-go/v2/integrations/ve_viking/viking_knowledge"
+	"github.com/volcengine/veadk-go/v2/internal/vikingsearch"
 	_interface "github.com/volcengine/veadk-go/v2/knowledgebase/interface"
 	"github.com/volcengine/veadk-go/v2/knowledgebase/ktypes"
 	"github.com/volcengine/veadk-go/v2/log"
+	"github.com/volcengine/veadk-go/v2/observability"
 	"github.com/volcengine/veadk-go/v2/utils"
 )
 
@@ -126,10 +129,30 @@ func NewVikingKnowledgeBackend(cfg *Config) (_interface.KnowledgeBackend, error)
 	}, nil
 }
 
+// Search records retrieval telemetry with a background context and reads
+// only the first JSON value, as in the original backend.
+//
+// Deprecated: Use SearchWithContext to propagate the caller's trace and cancellation.
 func (v *VikingKnowledgeBackend) Search(query string, opts ...map[string]any) ([]ktypes.KnowledgeEntry, error) {
-	chunks, err := v.viking.SearchKnowledge(
+	return v.search(context.Background(), query, true, opts...)
+}
+
+// SearchWithContext preserves the calling span and cancellation.
+func (v *VikingKnowledgeBackend) SearchWithContext(ctx context.Context, query string, opts ...map[string]any) ([]ktypes.KnowledgeEntry, error) {
+	return v.search(ctx, query, false, opts...)
+}
+
+func (v *VikingKnowledgeBackend) search(ctx context.Context, query string, legacy bool, opts ...map[string]any) (entries []ktypes.KnowledgeEntry, err error) {
+	topK := utils.ExtractOptsValueWithDefault[int32]("topK", v.config.TopK, opts...)
+	ctx, finish := observability.StartKnowledgeRetrieval(ctx, ktypes.VikingBackend, query, int(topK))
+	defer finish(&entries, &err)
+
+	if legacy {
+		ctx = vikingsearch.LegacyBackendContext{Context: ctx}
+	}
+	chunks, err := v.viking.SearchKnowledgeWithContext(ctx,
 		query,
-		utils.ExtractOptsValueWithDefault[int32]("topK", v.config.TopK, opts...),
+		topK,
 		utils.ExtractOptsValueWithDefault[bool]("rerank", *v.config.Rerank, opts...),
 		utils.ExtractOptsValueWithDefault[int32]("chunkDiffusionCount", *v.config.ChunkDiffusionCount, opts...),
 		utils.ExtractOptsValueWithDefault[map[string]any]("metadata", nil, opts...),
@@ -139,11 +162,10 @@ func (v *VikingKnowledgeBackend) Search(query string, opts ...map[string]any) ([
 	}
 
 	if chunks.Code != ve_viking.VikingKnowledgeBaseSuccessCode {
-		return nil, fmt.Errorf("%w : with bad code %d, message:%s", ErrVikingKnowledgeBaseSearch, chunks.Code, chunks.Message)
+		return nil, &businessError{fmt.Errorf("%w : with bad code %d, message:%s", ErrVikingKnowledgeBaseSearch, chunks.Code, chunks.Message)}
 	}
 
-	var entries []ktypes.KnowledgeEntry
-	for _, item := range chunks.Data.ResultList {
+	for i, item := range chunks.Data.ResultList {
 		var metadata []map[string]any
 		if item.DocInfo.DocMeta != "" {
 			err = json.Unmarshal([]byte(item.DocInfo.DocMeta), &metadata)
@@ -151,14 +173,58 @@ func (v *VikingKnowledgeBackend) Search(query string, opts ...map[string]any) ([
 				return nil, fmt.Errorf("%w : Unmarshal DocMeta error:%w", ErrVikingKnowledgeBaseSearch, err)
 			}
 		}
-		entries = append(entries, ktypes.KnowledgeEntry{
-			Content:  item.Content,
-			Metadata: metadata,
-		})
-	}
 
+		entry := ktypes.KnowledgeEntry{Content: item.Content, Metadata: metadata}
+		appendHitMetadata(&entry, chunks, i)
+		entries = append(entries, entry)
+	}
 	return entries, nil
 }
+
+// Preserve the shape of Viking descriptor lists for callers that iterate
+// field_name/field_value pairs. Plain map metadata keeps the flat representation.
+func appendHitMetadata(entry *ktypes.KnowledgeEntry, chunks *viking_knowledge.SearchResult, i int) {
+	id, hasID := chunks.PointID(i)
+	score, hasScore := chunks.Score(i)
+	_, existingID := entry.MetadataValue("id")
+	_, existingScore := entry.MetadataValue("score")
+	hasID = hasID && !existingID
+	hasScore = hasScore && !existingScore
+	if !hasID && !hasScore {
+		return
+	}
+	descriptors := len(entry.Metadata) > 0
+	for _, m := range entry.Metadata {
+		_, hasName := m["field_name"].(string)
+		_, hasValue := m["field_value"]
+		if !hasName || !hasValue {
+			descriptors = false
+			break
+		}
+	}
+	if descriptors {
+		if hasID {
+			entry.Metadata = append(entry.Metadata, map[string]any{"field_name": "id", "field_value": id})
+		}
+		if hasScore {
+			entry.Metadata = append(entry.Metadata, map[string]any{"field_name": "score", "field_value": score})
+		}
+		return
+	}
+	extra := map[string]any{}
+	if hasID {
+		extra["id"] = id
+	}
+	if hasScore {
+		extra["score"] = score
+	}
+	entry.Metadata = append(entry.Metadata, extra)
+}
+
+type businessError struct{ error }
+
+func (e *businessError) Unwrap() error        { return ErrVikingKnowledgeBaseSearch }
+func (e *businessError) Is(target error) bool { return target == observability.ErrVikingBusiness }
 
 func (v *VikingKnowledgeBackend) Index() string {
 	return v.config.Index
