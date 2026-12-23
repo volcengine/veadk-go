@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Bucket boundaries for histograms, aligned with Python ADK
@@ -200,15 +201,27 @@ func initializeInstruments(m metric.Meter) {
 	}
 }
 
+// metricContext snapshots the same ADK-to-VeADK trace mapping used by span
+// export. An exemplar can be collected after the invocation mapping expires.
+func metricContext(ctx context.Context) context.Context {
+	sc := trace.SpanContextFromContext(ctx)
+	if sc.IsValid() {
+		if mapped, ok := remapSpanContextByTraceID(GetRegistry(), sc); ok && mapped.TraceID() != sc.TraceID() {
+			return trace.ContextWithSpanContext(ctx, mapped)
+		}
+	}
+	return ctx
+}
+
 // RecordTokenUsage records the number of tokens used.
 func RecordTokenUsage(ctx context.Context, input, output int64, attrs ...attribute.KeyValue) {
 	for _, histogram := range tokenUsageHistograms {
 		if input > 0 {
-			histogram.Record(ctx, float64(input), metric.WithAttributes(
+			histogram.Record(metricContext(ctx), float64(input), metric.WithAttributes(
 				append(attrs, attribute.String(AttrGenAITokenType, "input"))...))
 		}
 		if output > 0 {
-			histogram.Record(ctx, float64(output), metric.WithAttributes(
+			histogram.Record(metricContext(ctx), float64(output), metric.WithAttributes(
 				append(attrs, attribute.String(AttrGenAITokenType, "output"))...))
 		}
 	}
@@ -217,35 +230,35 @@ func RecordTokenUsage(ctx context.Context, input, output int64, attrs ...attribu
 // RecordOperationDuration records the duration of an operation.
 func RecordOperationDuration(ctx context.Context, durationSeconds float64, attrs ...attribute.KeyValue) {
 	for _, histogram := range operationDurationHistograms {
-		histogram.Record(ctx, durationSeconds, metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), durationSeconds, metric.WithAttributes(attrs...))
 	}
 }
 
 // RecordStreamingTimeToFirstToken records the time to first token in streaming responses.
 func RecordStreamingTimeToFirstToken(ctx context.Context, latencySeconds float64, attrs ...attribute.KeyValue) {
 	for _, histogram := range streamingTimeToFirstTokenHistograms {
-		histogram.Record(ctx, latencySeconds, metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), latencySeconds, metric.WithAttributes(attrs...))
 	}
 }
 
 // RecordChatCount records the number of chat invocations.
 func RecordChatCount(ctx context.Context, count int64, attrs ...attribute.KeyValue) {
 	for _, counter := range chatCountCounters {
-		counter.Add(ctx, count, metric.WithAttributes(attrs...))
+		counter.Add(metricContext(ctx), count, metric.WithAttributes(attrs...))
 	}
 }
 
 // RecordExceptions records the number of exceptions.
 func RecordExceptions(ctx context.Context, count int64, attrs ...attribute.KeyValue) {
 	for _, counter := range exceptionsCounters {
-		counter.Add(ctx, count, metric.WithAttributes(attrs...))
+		counter.Add(metricContext(ctx), count, metric.WithAttributes(attrs...))
 	}
 }
 
 // RecordStreamingTimeToGenerate records the time to generate.
 func RecordStreamingTimeToGenerate(ctx context.Context, durationSeconds float64, attrs ...attribute.KeyValue) {
 	for _, histogram := range streamingTimeToGenerateHistograms {
-		histogram.Record(ctx, durationSeconds, metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), durationSeconds, metric.WithAttributes(attrs...))
 	}
 }
 
@@ -258,7 +271,7 @@ func RecordStreamingTimePerOutputToken(ctx context.Context, timeSeconds float64,
 	for _, histogram := range histograms {
 		func() {
 			defer func() { _ = recover() }()
-			histogram.Record(ctx, timeSeconds, metric.WithAttributes(attrs...))
+			histogram.Record(metricContext(ctx), timeSeconds, metric.WithAttributes(attrs...))
 		}()
 	}
 }
@@ -266,19 +279,19 @@ func RecordStreamingTimePerOutputToken(ctx context.Context, timeSeconds float64,
 // RecordAPMPlusSpanLatency records the span latency for APMPlus.
 func RecordAPMPlusSpanLatency(ctx context.Context, durationSeconds float64, attrs ...attribute.KeyValue) {
 	for _, histogram := range apmPlusLatencyHistograms {
-		histogram.Record(ctx, durationSeconds, metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), durationSeconds, metric.WithAttributes(attrs...))
 	}
 }
 
 // RecordAPMPlusToolTokenUsage records the tool token usage for APMPlus.
 func RecordAPMPlusToolTokenUsage(ctx context.Context, tokens int64, attrs ...attribute.KeyValue) {
 	for _, histogram := range apmPlusToolTokenUsageHistograms {
-		histogram.Record(ctx, float64(tokens), metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), float64(tokens), metric.WithAttributes(attrs...))
 	}
 }
 
 func RecordAgentKitDuration(ctx context.Context, durationSeconds float64, attrs ...attribute.KeyValue) {
 	for _, histogram := range agentkitDurationHistograms {
-		histogram.Record(ctx, durationSeconds, metric.WithAttributes(attrs...))
+		histogram.Record(metricContext(ctx), durationSeconds, metric.WithAttributes(attrs...))
 	}
 }

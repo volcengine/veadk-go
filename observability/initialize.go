@@ -149,7 +149,7 @@ func setGlobalTracerProvider(exp sdktrace.SpanExporter, spanProcessors ...sdktra
 	allProcessors := append([]sdktrace.SpanProcessor{NewVeADKSpanProcessor()}, spanProcessors...)
 
 	// Use BatchSpanProcessor for all exporters to ensure performance and batching.
-	finalProcessor := sdktrace.NewBatchSpanProcessor(translatedExp)
+	finalProcessor := spanQueueBridge{sdktrace.NewBatchSpanProcessor(translatedExp)}
 
 	// 1. Try to register with existing TracerProvider if it's an SDK TracerProvider
 	globalTP := otel.GetTracerProvider()

@@ -24,7 +24,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestMetricsRecording(t *testing.T) {
@@ -226,4 +228,50 @@ func TestStreamingTPOTHistogramContract(t *testing.T) {
 		})
 		wg.Wait()
 	})
+}
+
+// Mapping is captured when the metric is recorded; cleaning up the registry
+// before collection must not break the link or force an unsampled exemplar.
+func TestDelayedMetricExemplars(t *testing.T) {
+	ctx := t.Context()
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithExemplarFilter(exemplar.TraceBasedFilter))
+	t.Cleanup(func() { require.NoError(t, mp.Shutdown(context.Background())) })
+	h, err := mp.Meter("test").Float64Histogram("duration")
+	require.NoError(t, err)
+	original := trace.TraceID{1}
+	mapped := trace.TraceID{2}
+	state, err := trace.ParseTraceState("vendor=test")
+	require.NoError(t, err)
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: original, SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled, TraceState: state, Remote: true})
+	registry := GetRegistry()
+	registry.RegisterTraceMapping(original, mapped)
+	t.Cleanup(func() { registry.cleanupByTraceID(original, trace.SpanID{}) })
+	for _, sampled := range []bool{true, false} {
+		source := sc
+		if !sampled {
+			source = sc.WithTraceFlags(0)
+		}
+		parent := trace.ContextWithSpanContext(ctx, source)
+		measurement := metricContext(parent)
+		require.Equal(t, source.WithTraceID(mapped), trace.SpanContextFromContext(measurement))
+		require.Equal(t, source, trace.SpanContextFromContext(parent))
+		h.Record(measurement, .25, metric.WithAttributes(attribute.Bool("sampled", sampled)))
+	}
+	registry.cleanupByTraceID(original, trace.SpanID{})
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	points := rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Histogram[float64]).DataPoints
+	require.Len(t, points, 2)
+	for _, p := range points {
+		require.Equal(t, uint64(1), p.Count)
+		require.Equal(t, .25, p.Sum)
+		sampled, _ := p.Attributes.Value("sampled")
+		if sampled.AsBool() {
+			require.Len(t, p.Exemplars, 1)
+			require.Equal(t, mapped[:], p.Exemplars[0].TraceID)
+		} else {
+			require.Empty(t, p.Exemplars)
+		}
+	}
 }

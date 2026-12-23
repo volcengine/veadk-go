@@ -95,6 +95,26 @@ func isToolSpanForTraceMapping(span trace.ReadOnlySpan) bool {
 	return classifyTranslatedSpanKind(span.Name()) == translatedSpanTool
 }
 
+// spanQueueBridge keeps routing information with the span while the SDK batch
+// processor holds it. The invocation registry may expire before the next flush.
+type spanQueueBridge struct{ trace.SpanProcessor }
+
+type queuedSpan struct {
+	trace.ReadOnlySpan
+	spanContext, parent oteltrace.SpanContext
+}
+
+func (p spanQueueBridge) OnEnd(span trace.ReadOnlySpan) {
+	if span.SpanContext().IsSampled() {
+		routed := &translatedSpan{ReadOnlySpan: span}
+		sc, parent := routed.SpanContext(), routed.Parent()
+		if !sc.Equal(span.SpanContext()) || !parent.Equal(span.Parent()) {
+			span = &queuedSpan{ReadOnlySpan: span, spanContext: sc, parent: parent}
+		}
+	}
+	p.SpanProcessor.OnEnd(span)
+}
+
 // translatedSpan wraps a ReadOnlySpan and intercepts calls to Attributes().
 type translatedSpan struct {
 	trace.ReadOnlySpan
@@ -393,10 +413,13 @@ func (p *translatedSpan) SpanContext() oteltrace.SpanContext {
 		return remapped
 	}
 
-	if remapped, ok := p.tryRemapSpanContextByTraceID(registry, sc); ok {
+	if remapped, ok := remapSpanContextByTraceID(registry, sc); ok {
 		return remapped
 	}
 
+	if queued, ok := p.ReadOnlySpan.(*queuedSpan); ok {
+		return queued.spanContext
+	}
 	return sc
 }
 
@@ -416,7 +439,7 @@ func (p *translatedSpan) tryRemapSpanContextByToolCallID(registry *TraceRegistry
 	return oteltrace.SpanContext{}, false
 }
 
-func (p *translatedSpan) tryRemapSpanContextByTraceID(registry *TraceRegistry, sc oteltrace.SpanContext) (oteltrace.SpanContext, bool) {
+func remapSpanContextByTraceID(registry *TraceRegistry, sc oteltrace.SpanContext) (oteltrace.SpanContext, bool) {
 	if veadkTraceID, ok := registry.GetVeadkTraceID(sc.TraceID()); ok {
 		return newSpanContextWithTraceID(sc, veadkTraceID), true
 	}
@@ -456,6 +479,9 @@ func (p *translatedSpan) Parent() oteltrace.SpanContext {
 		return remapped
 	}
 
+	if queued, ok := p.ReadOnlySpan.(*queuedSpan); ok {
+		return queued.parent
+	}
 	return parent
 }
 
