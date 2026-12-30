@@ -176,6 +176,42 @@ func TestLocalKnowledgeBackendInvalidEmbeddingResponse(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrInvalidEmbedding))
 }
 
+func TestLocalKnowledgeBackendEmbeddingDimensions(t *testing.T) {
+	embedder := &mockEmbedder{vectors: map[string][]float32{
+		"cat":    {1, 0},
+		"dog":    {0, 1},
+		"bark":   {0, 1},
+		"empty":  {},
+		"threeD": {0, 1, 0},
+	}}
+	t.Run("reject invalid batches without adding any documents", func(t *testing.T) {
+		backend, err := NewLocalKnowledgeBackend(&Config{Embedder: embedder})
+		assert.NoError(t, err)
+
+		assert.ErrorIs(t, backend.AddFromText([]string{"empty"}), ErrInvalidEmbedding)
+		assert.ErrorIs(t, backend.AddFromText([]string{"cat", "threeD"}), ErrInvalidEmbedding)
+		assert.NoError(t, backend.AddFromText([]string{"dog"}))
+		assert.ErrorIs(t, backend.AddFromText([]string{"threeD"}), ErrInvalidEmbedding)
+
+		results, err := backend.Search("bark")
+		assert.NoError(t, err)
+		if assert.Len(t, results, 1) {
+			assert.Equal(t, "dog", results[0].Content)
+		}
+	})
+	t.Run("reject incompatible query vectors", func(t *testing.T) {
+		backend, err := NewLocalKnowledgeBackend(&Config{Embedder: embedder})
+		assert.NoError(t, err)
+		assert.NoError(t, backend.AddFromText([]string{"cat", "dog"}))
+
+		for _, query := range []string{"empty", "threeD"} {
+			results, err := backend.Search(query)
+			assert.ErrorIs(t, err, ErrInvalidEmbedding, query)
+			assert.Empty(t, results, query)
+		}
+	})
+}
+
 type mockEmbedder struct {
 	vectors map[string][]float32
 	err     error
