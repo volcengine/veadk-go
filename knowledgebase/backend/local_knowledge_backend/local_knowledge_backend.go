@@ -173,10 +173,13 @@ func (l *LocalKnowledgeBackend) Search(query string, opts ...map[string]any) ([]
 	}
 
 	var scored []scoredEntry
-	if embedder != nil && hasVectors(entries) {
+	if embedder != nil {
 		queryVector, err := embedQuery(context.Background(), embedder, query)
 		if err != nil {
 			return nil, err
+		}
+		if dimension := len(entries[0].vector); len(queryVector) != dimension {
+			return nil, fmt.Errorf("%w: query embedding has dimension %d, expected %d", ErrInvalidEmbedding, len(queryVector), dimension)
 		}
 		scored = scoreByVector(entries, queryVector)
 	} else {
@@ -223,6 +226,20 @@ func (l *LocalKnowledgeBackend) addEntries(contents []string, metadatas [][]map[
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.embedder != nil {
+		dimension := len(vectors[0])
+		if len(l.entries) > 0 {
+			dimension = len(l.entries[0].vector)
+		}
+		for index, vector := range vectors {
+			if len(vector) == 0 {
+				return fmt.Errorf("%w: document embedding %d is empty", ErrInvalidEmbedding, index)
+			}
+			if len(vector) != dimension {
+				return fmt.Errorf("%w: document embedding %d has dimension %d, expected %d", ErrInvalidEmbedding, index, len(vector), dimension)
+			}
+		}
+	}
 	for i, content := range contents {
 		l.entries = append(l.entries, entry{
 			id:       l.nextID,
@@ -244,15 +261,6 @@ func embedQuery(ctx context.Context, embedder Embedder, query string) ([]float32
 		return nil, fmt.Errorf("%w: got invalid query embedding response", ErrInvalidEmbedding)
 	}
 	return vectors[0], nil
-}
-
-func hasVectors(entries []entry) bool {
-	for _, item := range entries {
-		if len(item.vector) == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 func scoreByVector(entries []entry, queryVector []float32) []scoredEntry {
